@@ -1,0 +1,43 @@
+-- Infinite Jump with on-screen Button
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local PlayerGui = player:WaitForChild("PlayerGui")
+local UserInputService = game:GetService("UserInputService")
+
+-- สร้าง ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "InfiniteJumpGUI"
+screenGui.Parent = PlayerGui
+
+-- สร้างปุ่ม
+local jumpButton = Instance.new("TextButton")
+jumpButton.Size = UDim2.new(0, 120, 0, 60)
+jumpButton.Position = UDim2.new(0.85, 0, 0.8, 0) -- มุมล่างขวา
+jumpButton.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+jumpButton.TextColor3 = Color3.new(0,0,0)
+jumpButton.Font = Enum.Font.SourceSansBold
+jumpButton.TextScaled = true
+jumpButton.Text = "JUMP"
+jumpButton.Parent = screenGui
+jumpButton.BorderSizePixel = 3
+jumpButton.BorderColor3 = Color3.new(0,0,0)
+
+-- ฟังก์ชันกระโดด
+local function jumpCharacter()
+	local character = player.Character
+	if character then
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end
+
+-- Event สำหรับปุ่ม
+jumpButton.MouseButton1Click:Connect(jumpCharacter)
+
+-- รองรับ Touch / Tap
+jumpButton.TouchTap:Connect(jumpCharacter)
+
+-- Optional: กด Space บน PC ก็ได้
+UserInputService.JumpRequest:Connect(jumpCharacter)
