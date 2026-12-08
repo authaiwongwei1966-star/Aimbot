@@ -1,0 +1,3149 @@
+--========================================================
+-- YamiHub (WindUI Edition + Background Decal Loader)
+--========================================================
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local ContentProvider = game:GetService("ContentProvider")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = nil
+pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
+local PathfindingService = game:GetService("PathfindingService")
+local CollectionService = game:GetService("CollectionService")
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+    pcall(function() Players:GetPropertyChangedSignal("LocalPlayer"):Wait() end)
+    LocalPlayer = Players.LocalPlayer
+end
+
+print("[YamiHub] Starting YamiHub...")
+
+local function yamiReportError(msg)
+    warn("[YamiHub ERROR] " .. tostring(msg))
+    pcall(function()
+        local pg = (gethui and gethui()) or (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+        if not pg then return end
+        local old = pg:FindFirstChild("YamiHubErrToast")
+        if old then old:Destroy() end
+        local sg = Instance.new("ScreenGui", pg)
+        sg.Name = "YamiHubErrToast"
+        sg.ResetOnSpawn = false
+        sg.DisplayOrder = 9999
+        local fr = Instance.new("Frame", sg)
+        fr.Size = UDim2.fromOffset(360, 90)
+        fr.Position = UDim2.new(0.5, -180, 0.08, 0)
+        fr.BackgroundColor3 = Color3.fromRGB(35, 16, 20)
+        fr.BorderSizePixel = 0
+        Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 10)
+        local st = Instance.new("UIStroke", fr)
+        st.Color = Color3.fromRGB(255, 85, 85)
+        st.Thickness = 1.6
+        local lbl = Instance.new("TextLabel", fr)
+        lbl.Size = UDim2.new(1, -16, 1, -12)
+        lbl.Position = UDim2.fromOffset(8, 6)
+        lbl.BackgroundTransparency = 1
+        lbl.TextWrapped = true
+        lbl.TextColor3 = Color3.fromRGB(255, 220, 220)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 12
+        lbl.Text = "YamiHub Error:\n" .. tostring(msg)
+        task.delay(10, function() if sg and sg.Parent then sg:Destroy() end end)
+    end)
+end
+local Camera = workspace.CurrentCamera
+
+--================ ระบบภาษา (ไทย / English / Tiếng Việt) & Auto-Resume ข้ามเซิร์ฟ ================
+local currentLang = "th"
+local AUTO_RESUME_FILE = "YamiHub_AutoResume.json"
+local activeAutoResumeMapId = nil
+
+local TR = {
+    -- Welcome & Language & Launcher
+    ["ยินดีต้อนรับเข้าสู่ YamiHub"] = { en = "Welcome to YamiHub", vi = "Chào mừng đến với YamiHub" },
+    ["กำลังเตรียมระบบเลือกแมพให้คุณ..."] = { en = "Preparing map selector...", vi = "Đang chuẩn bị trình chọn bản đồ..." },
+    ["▶  เข้าสู่หน้าเลือกแมพ"] = { en = "▶  Open Map Selector", vi = "▶  Mở chọn bản đồ" },
+    ["แตะเลือกรูปแมพด้านบนเพื่อแสดงชื่อและปุ่มเริ่มใช้งาน"] = { en = "Tap a map card above to view name and start", vi = "Chạm vào thẻ bản đồ ở trên để xem tên và bắt đầu" },
+    ["▶  เล่น"] = { en = "▶  Play", vi = "▶  Chơi" },
+    -- Map names
+    ["การดวลในห้องปิด"] = { en = "Chambered Duels", vi = "Đấu Phòng Kín" },
+    ["สนามรบที่แข็งแกร่งที่สุด"] = { en = "The Strongest Battlegrounds", vi = "Chiến Trường Mạnh Nhất" },
+    ["ยิงสัตว์"] = { en = "Animal Shooting Simulator", vi = "Săn Bắn Động Vật" },
+    ["ชีวิตคุก"] = { en = "Prison Life", vi = "Cuộc Sống Nhà Tù" },
+    ["โยนเมล็ดพันธุ์"] = { en = "Throw a Seed", vi = "Ném Hạt Giống" },
+    ["โยนอาหารให้สัตว์"] = { en = "Throw Food For Animals", vi = "Ném Thức Ăn Cho Thú" },
+    ["เกมต่อยมวย"] = { en = "untitled boxing game", vi = "Đấm Bốc 1v1" },
+    -- Main Tab
+    ["หน้าหลัก"] = { en = "Main", vi = "Trang Chủ" },
+    ["⚡ วิ่งเร็ว & ทะลุกำแพง (Noclip)"] = { en = "⚡ Speed & Noclip", vi = "⚡ Tốc Độ & Xuyên Tường" },
+    ["เปิด-ปิด วิ่งเร็ว"] = { en = "Enable Speed", vi = "Bật/Tắt Tốc Độ" },
+    ["ความเร็ววิ่ง (WalkSpeed)"] = { en = "WalkSpeed", vi = "Tốc Độ Chạy" },
+    ["เปิด-ปิด ทะลุกำแพง (Noclip)"] = { en = "Enable Noclip", vi = "Bật/Tắt Xuyên Tường" },
+    ["🌌 ระบบเสริม"] = { en = "🌌 Utilities", vi = "🌌 Tiện Ích" },
+    ["เปิด-ปิด Infinity Jump"] = { en = "Infinity Jump", vi = "Nhảy Vô Hạn" },
+    ["เปิด-ปิด ตาสว่าง (Full Bright)"] = { en = "Full Bright", vi = "Làm Sáng Bản Đồ" },
+    ["🎲 ย้ายเซิร์ฟเวอร์"] = { en = "🎲 Server Hop", vi = "🎲 Đổi Server" },
+    ["Job ID เซิร์ฟเวอร์"] = { en = "Server Job ID", vi = "Job ID Server" },
+    ["วาง Job ID ที่นี่"] = { en = "Paste Job ID here", vi = "Dán Job ID vào đây" },
+    ["🚀 ย้ายไปตาม Job ID"] = { en = "🚀 Join Job ID", vi = "🚀 Vào theo Job ID" },
+    ["📋 คัดลอก Job ID ปัจจุบัน"] = { en = "📋 Copy Current Job ID", vi = "📋 Sao Chép Job ID" },
+    ["🔀 สุ่มย้ายเซิร์ฟเวอร์"] = { en = "🔀 Random Server Hop", vi = "🔀 Đổi Server Ngẫu Nhiên" },
+    -- ESP Tab
+    ["มองผู้เล่น"] = { en = "ESP", vi = "Nhìn Xuyên (ESP)" },
+    ["📍 เส้นโยง (Tracers)"] = { en = "📍 Tracers", vi = "📍 Đường Kẻ (Tracers)" },
+    ["เปิด-ปิด เส้นโยง (Tracers)"] = { en = "Enable Tracers", vi = "Bật/Tắt Đường Kẻ" },
+    ["จุดเริ่มเส้นโยง"] = { en = "Tracer Origin", vi = "Điểm Bắt Đầu" },
+    ["🎨 สีเส้นโยง (Tracer Color)"] = { en = "🎨 Tracer Color", vi = "🎨 Màu Đường Kẻ" },
+    ["📦 กรอบสี่เหลี่ยม (2D / 3D Box)"] = { en = "📦 2D / 3D Box", vi = "📦 Khung 2D / 3D" },
+    ["เปิด-ปิด กรอบ 2D Box"] = { en = "Enable 2D Box", vi = "Bật/Tắt Khung 2D" },
+    ["เปิด-ปิด กรอบ 3D Box"] = { en = "Enable 3D Box", vi = "Bật/Tắt Khung 3D" },
+    ["🎨 สีกรอบ 2D / 3D Box"] = { en = "🎨 Box Color", vi = "🎨 Màu Khung" },
+    ["🏷️ ชื่อ, เลือด และระยะทาง"] = { en = "🏷️ Name, Health & Distance", vi = "🏷️ Tên, Máu & Khoảng Cách" },
+    ["เปิด-ปิด ชื่อ (Name ESP)"] = { en = "Name ESP", vi = "Hiện Tên" },
+    ["เปิด-ปิด ระยะทาง (Distance)"] = { en = "Distance ESP", vi = "Hiện Khoảng Cách" },
+    ["เปิด-ปิด หลอดเลือด (Health Bar)"] = { en = "Health Bar", vi = "Thanh Máu" },
+    ["🎨 สีตัวหนังสือ (ชื่อ & ระยะทาง)"] = { en = "🎨 Text Color", vi = "🎨 Màu Chữ" },
+    -- Target Tab
+    ["🎯 วาร์ป / บินไปหาผู้เล่น"] = { en = "🎯 Teleport / Follow Player", vi = "🎯 Dịch Chuyển / Bay Tới Người Chơi" },
+    ["เลือกผู้เล่นเป้าหมาย"] = { en = "Target Player", vi = "Chọn Người Chơi" },
+    ["เลือกชื่อผู้เล่น"] = { en = "Select Player", vi = "Chọn Tên Người Chơi" },
+    ["อัปเดตรายชื่อ"] = { en = "Refresh List", vi = "Cập Nhật Danh Sách" },
+    ["🔄 อัปเดตรายชื่อผู้เล่น"] = { en = "🔄 Refresh Players", vi = "🔄 Làm Mới Danh Sách" },
+    ["โหมดเดินทาง"] = { en = "Travel Mode", vi = "Chế Độ Di Chuyển" },
+    ["🚀 เดินทางไปหาเป้าหมายที่เลือก"] = { en = "🚀 Go to Target", vi = "🚀 Đi Tới Mục Tiêu" },
+    ["ไม่มีผู้เล่นอื่น"] = { en = "No other players", vi = "Không có người chơi khác" },
+    -- Executor Tab
+    ["จำลองเดลต้า"] = { en = "Executor", vi = "Chạy Script" },
+    ["โค้ดสคริปต์ / รีโมท"] = { en = "Script / Remote Code", vi = "Mã Script / Remote" },
+    ["วางโค้ดสคริปต์ที่นี่"] = { en = "Paste script here", vi = "Dán mã script vào đây" },
+    ["▶️ รันสคริปต์ครั้งเดียว"] = { en = "▶️ Execute Once", vi = "▶️ Chạy 1 Lần" },
+    ["ความเร็วรันวนลูป (วินาที)"] = { en = "Loop Delay (Seconds)", vi = "Tốc Độ Lặp (Giây)" },
+    ["เช่น 0.05 หรือ 1"] = { en = "e.g. 0.05 or 1", vi = "VD: 0.05 hoặc 1" },
+    ["🔁 รันวนลูป (Loop Execute)"] = { en = "🔁 Loop Execute", vi = "🔁 Chạy Lặp" },
+    -- Duels Tab
+    ["แสดงวง FOV"] = { en = "Show FOV Circle", vi = "Hiện Vòng FOV" },
+    ["ล็อกเป้าอัตโนมัติ"] = { en = "Aimbot (FOV)", vi = "Khóa Mục Tiêu (Aimbot)" },
+    ["ปรับขนาดวง FOV"] = { en = "FOV Radius", vi = "Kích Thước FOV" },
+    ["สีวง FOV"] = { en = "FOV Color", vi = "Màu Vòng FOV" },
+    ["ตำแหน่งล็อกเป้าหมาย"] = { en = "Aimbot Target Part", vi = "Vị Trí Khóa Mục Tiêu" },
+    ["เช็คกำแพง"] = { en = "Wall Check", vi = "Kiểm Tra Tường" },
+    ["ยิงอัตโนมัติ"] = { en = "Triggerbot (Auto Shoot)", vi = "Tự Động Bắn" },
+    ["ออโต้ฟาร์มเงิน"] = { en = "Auto Farm Cash", vi = "Tự Động Farm Tiền" },
+    ["โหมดฟาร์ม"] = { en = "Farm Mode", vi = "Chế Độ Farm" },
+    ["รูปแบบออโต้ฟาร์มเงิน"] = { en = "Auto Farm Style", vi = "Kiểu Farm Tiền" },
+    ["แบบปกติ (เนียน ไม่ล็อกทะลุกำแพง)"] = { en = "Normal (Legit / No Wall-Aim)", vi = "Thường (Hợp lệ / Không khóa xuyên tường)" },
+    ["แบบเร่งด่วน (ล็อกเป้า + ยิงไว)"] = { en = "Fast (Aggressive Aim + Rapid Fire)", vi = "Nhanh (Khóa mục tiêu + Bắn nhanh)" },
+    ["แบบโปรชนโปร (ลอยฟ้า + วาร์ปหลบ + ยิงเมื่อหมดเวลา)"] = { en = "Pro vs Pro (Aerial Orbit + TP Dodge + Shoot on Go)", vi = "Pro vs Pro (Bay Trên Không + Dịch Chuyển Né + Bắn Khi Hết Đếm Ngược)" },
+    ["คำเตือนความเสี่ยงแบน"] = { en = "Ban Risk Warning", vi = "Cảnh Báo Nguy Cơ Khóa Tài Khoản" },
+    ["โหมดนี้มีความเสี่ยงถูกแบนสูง! แนะนำให้ใช้แบบที่ 1 (ปกติ) เพื่อความปลอดภัยกว่า"] = { en = "This mode has a high risk of ban! Option 1 (Normal) is recommended for safety.", vi = "Chế độ này có nguy cơ bị khóa cao! Nên dùng Chế độ 1 (Thường) để an toàn hơn." },
+    -- TSB Tab
+    ["เลือกตัวละคร"] = { en = "Select Character", vi = "Chọn Nhân Vật" },
+    ["เลือกเป้าหมาย"] = { en = "Target Mode", vi = "Chế Độ Mục Tiêu" },
+    ["ออโต้คอมโบ"] = { en = "Auto Combo", vi = "Tự Động Combo" },
+    ["หนีตอนสกิลคูลดาวน์"] = { en = "Retreat on Cooldown", vi = "Lùi Khi Hồi Chiêu" },
+    ["หลบอัลติอัตโนมัติ"] = { en = "Auto Dodge Ultimate", vi = "Tự Né Chiêu Cuối" },
+    -- Animal Hunt Tab
+    ["ฟาร์มแต้มยิง"] = { en = "Farm Shooting Points", vi = "Farm Điểm Bắn" },
+    ["ออโต้ฟาร์มแต้มยิง"] = { en = "Auto Farm Points", vi = "Tự Farm Điểm Bắn" },
+    ["ออโต้ยิงสัตว์"] = { en = "Auto Shoot Animals", vi = "Tự Động Bắn Thú" },
+    ["เลือกความสำคัญ"] = { en = "Target Priority", vi = "Ưu Tiên Mục Tiêu" },
+    ["ราคาแพงที่สุด (Price)"] = { en = "Highest Price", vi = "Giá Cao Nhất" },
+    ["ตัวใหญ่ที่สุด (Size)"] = { en = "Largest Size", vi = "Kích Thước Lớn Nhất" },
+    ["ชนิดสัตว์"] = { en = "Animal Type", vi = "Loại Động Vật" },
+    ["เช็กเป้าหมายที่ยิงได้"] = { en = "Check Shootable Targets", vi = "Kiểm Tra Mục Tiêu" },
+    ["จัดการสัตว์เลี้ยง"] = { en = "Pet Management", vi = "Quản Lý Thú Cưng" },
+    ["วางสัตว์เลี้ยงทั้งหมด"] = { en = "Place All Pets", vi = "Đặt Tất Cả Thú" },
+    ["ออโต้วางสัตว์เลี้ยง"] = { en = "Auto Place Pets", vi = "Tự Động Đặt Thú" },
+    -- Prison Life Tab
+    ["เก็บปืนฟรีทั้งหมด"] = { en = "Collect All Free Guns", vi = "Lấy Tất Cả Súng" },
+    ["ออโต้ฆ่า (Auto Kill)"] = { en = "Auto Kill", vi = "Tự Động Tiêu Diệt" },
+    ["โหมดเป้าหมาย"] = { en = "Target Team", vi = "Chọn Phe Mục Tiêu" },
+    ["รีโหลดไว"] = { en = "Fast Reload", vi = "Nạp Đạn Nhanh" },
+    -- Seed & Food Throw Tabs
+    ["ฝึกพลังแขน"] = { en = "Arm Training", vi = "Luyện Sức Tay" },
+    ["ออโต้ฟาร์มพลังแขน"] = { en = "Auto Train Arm", vi = "Tự Động Luyện Tay" },
+    ["ออโต้โยนเมล็ด"] = { en = "Auto Throw Seeds", vi = "Tự Động Ném Hạt" },
+    ["ออโต้กดมินิเกม (+20)"] = { en = "Auto Minigame (+20)", vi = "Tự Bấm Minigame (+20)" },
+    ["ลบแรงโน้มถ่วง"] = { en = "No Gravity", vi = "Không Trọng Lực" },
+    ["ออโต้โยนอาหาร"] = { en = "Auto Throw Food", vi = "Tự Ném Thức Ăn" },
+    ["ออโต้กดมินิเกม"] = { en = "Auto Minigame", vi = "Tự Bấm Minigame" },
+    -- Boxing Tab
+    ["ออโต้ช่วยเล่น"] = { en = "Combat Assist", vi = "Hỗ Trợ Chiến Đấu" },
+    ["ออโต้หลบหมัด / หมัดหนัก"] = { en = "Auto Dodge Light / Heavy", vi = "Tự Né Đấm Nhẹ / Nặng" },
+    ["ออโต้หลบหมัดหลอก"] = { en = "Auto Dodge Feint", vi = "Tự Né Đòn Giả" },
+    ["ออโต้หลบอัลติ"] = { en = "Auto Dodge Ultimate", vi = "Tự Né Chiêu Cuối" },
+    ["ออโต้สวนกลับ / เคาน์เตอร์"] = { en = "Auto Counter", vi = "Tự Động Phản Đòn" },
+    ["ออโต้หาจังหวะกดอัลติ"] = { en = "Smart Ultimate", vi = "Dùng Chiêu Cuối Thông Minh" },
+    ["ออโต้มินิเกมตัวละคร"] = { en = "Auto Style Minigame", vi = "Tự Bấm Minigame" },
+    ["รูปแบบการต่อสู้ (AI)"] = { en = "AI Fighting Style", vi = "Phong Cách AI" },
+    ["สมดุล (อ่านเกมตามสถานการณ์)"] = { en = "Balanced (Adaptive)", vi = "Cân Bằng (Theo Tình Huống)" },
+    ["ดุเดือด (บุกรัวไม่สนโลก)"] = { en = "Aggressive (Relentless)", vi = "Hổ Báo (Đánh Liên Tục)" },
+    ["เล่นเซฟ (พุ่งตีแล้วถอย)"] = { en = "Safe (Hit & Run)", vi = "An Toàn (Đánh Rồi Lùi)" },
+    -- Violence District Tab
+    ["แดนดิบ (Violence District)"] = { en = "Violence District", vi = "Violence District" },
+    ["แท็บมอง (ESP เรืองแสง)"] = { en = "Visuals (Glow ESP)", vi = "Hiển Thị (ESP Phát Sáng)" },
+    ["ผู้รอดชีวิต (Survivor)"] = { en = "Survivor", vi = "Người Sống Sót" },
+    ["ฆาตกร (Killer)"] = { en = "Killer", vi = "Kẻ Sát Nhân" },
+    ["วาร์ปไปเครื่องปั่นไฟ"] = { en = "Warp to Generator", vi = "Dịch Chuyển Tới Máy Phát" },
+    ["ออโต้ปั่นไฟ"] = { en = "Auto Repair Generators", vi = "Tự Động Sửa Máy Phát" },
+    ["ออโต้ฆ่า & จับห้อย (Killer)"] = { en = "Auto Kill & Hook (Killer)", vi = "Tự Động Giết & Treo (Killer)" },
+    ["มองฆาตกร (สีแดงเรืองแสง)"] = { en = "Killer Glow ESP (Red)", vi = "Hiện Sát Nhân (Đỏ Phát Sáng)" },
+    ["มองผู้รอดชีวิต (สีฟ้าเรืองแสง)"] = { en = "Survivor Glow ESP (Blue)", vi = "Hiện Người Chơi (Xanh Phát Sáng)" },
+    ["มองเครื่องปั่นไฟ (เหลือง / เขียว)"] = { en = "Generator Glow ESP (Yellow/Green)", vi = "Hiện Máy Phát (Vàng / Xanh Lá)" },
+    ["โหมดฟาร์มเงิน"] = { en = "Farm Mode", vi = "Chế Độ Farm" },
+    ["ฟาร์มเงินแบบเร่งด่วน (ทะลุสิ่งกีดขวาง)"] = { en = "Fast Farm (Noclip Rush)", vi = "Farm Nhanh (Xuyên Tường)" },
+    ["ฟาร์มเงินแบบปกติ (เดินหลบสิ่งกีดขวาง)"] = { en = "Normal Farm (Pathfinding)", vi = "Farm Thường (Tránh Vật Cản)" },
+    ["ช่วยเหลือเพื่อน (Rescue & Heal)"] = { en = "Ally Rescue & Heal", vi = "Cứu & Hồi Máu Đồng Đội" },
+    ["เลือกเพื่อนที่จะช่วย"] = { en = "Select Ally", vi = "Chọn Đồng Đội" },
+    ["ทุกคน (All)"] = { en = "Everyone (All)", vi = "Tất Cả (All)" },
+    ["🔄 อัปเดตรายชื่อเพื่อน"] = { en = "🔄 Refresh Ally List", vi = "🔄 Làm Mới Danh Sách" },
+    ["ออโต้ช่วยเพื่อน (ชุบ / ดึงจากแท่น / รักษา)"] = { en = "Auto Rescue & Heal Allies", vi = "Tự Cứu / Gỡ Móc / Hồi Máu" },
+    -- Settings Tab
+    ["การตั้งค่า"] = { en = "Settings", vi = "Cài Đặt" },
+    ["💾 บันทึก & รีเซ็ตการตั้งค่า"] = { en = "💾 Save & Reset Config", vi = "💾 Lưu & Đặt Lại" },
+    ["💾 บันทึกการตั้งค่าทั้งหมด (Save Config)"] = { en = "💾 Save All Settings", vi = "💾 Lưu Tất Cả Cài Đặt" },
+    ["🔄 รีเซ็ตการตั้งค่าทั้งหมด (Reset All)"] = { en = "🔄 Reset All Settings", vi = "🔄 Đặt Lại Tất Cả" },
+    ["บันทึกการตั้งค่าเรียบร้อยแล้ว!"] = { en = "Settings saved successfully!", vi = "Đã lưu cài đặt thành công!" },
+    ["ตัวรันไม่รองรับ writefile"] = { en = "Executor does not support writefile", vi = "Executor không hỗ trợ writefile" },
+    ["รีเซ็ตการตั้งค่าทั้งหมดแล้ว!"] = { en = "All settings have been reset!", vi = "Đã đặt lại tất cả cài đặt!" },
+    -- Project Remastered Tab
+    ["โปรเจกต์รีมาสเตอร์"] = { en = "Project Remastered", vi = "Project Remastered" },
+    ["เลือกอาวุธที่ใช้โจมตี"] = { en = "Select Attack Weapon", vi = "Chọn Vũ Khí Tấn Công" },
+    ["Auto Farm Level (ออโต้ฟาร์ม)"] = { en = "Auto Farm Level", vi = "Auto Farm Level" },
+    ["ปรับความสูงบนหัวมอน (Studs)"] = { en = "Hover Height Above Mobs (Studs)", vi = "Độ Cao Bay Trên Đầu Quái (Studs)" },
+    ["ความเร็วในการบินไปฟาร์ม"] = { en = "Fly / Farm Speed", vi = "Tốc Độ Bay Farm" },
+    ["ตั้งค่าเพิ่มเติม & สเตตัส"] = { en = "Extra Settings & Stats", vi = "Cài Đặt Thêm & Chỉ Số" },
+    ["เลือกฝ่าย (Team)"] = { en = "Select Team", vi = "Chọn Phe (Team)" },
+    ["เลือกสายที่จะอัป"] = { en = "Select Stat", vi = "Chọn Chỉ Số" },
+    ["อัปสเตตัสอัตโนมัติ"] = { en = "Enable Auto Stats", vi = "Bật Tự Cộng Điểm" },
+    ["สถานะฟาร์ม"] = { en = "Farm Status", vi = "Trạng Thái Farm" },
+    ["รอเริ่มการทำงาน..."] = { en = "Waiting to start...", vi = "Đang chờ bắt đầu..." },
+    ["วาร์ปไปเกาะตามเลเวลปัจจุบัน"] = { en = "Fly to Current Level Island", vi = "Bay Tới Đảo Theo Cấp Hiện Tại" },
+    ["ผลไม้"] = { en = "Fruit", vi = "Trái Ác Quỷ" },
+    ["ESP มองผลไม้ปีศาจ"] = { en = "Devil Fruit ESP", vi = "ESP Trái Ác Quỷ" },
+    ["ออโต้เก็บผลไม้ปีศาจ"] = { en = "Auto Collect Devil Fruits", vi = "Tự Động Nhặt Trái Ác Quỷ" },
+    ["พบผลไม้ปีศาจ!"] = { en = "Devil Fruit Found!", vi = "Phát Hiện Trái Ác Quỷ!" },
+    ["ออโต้สุ่มผลปีศาจ"] = { en = "Auto Random Fruit", vi = "Tự Động Quay Trái Ác Quỷ" },
+    -- Blox Fruits (3 Seas)
+    ["Blox Fruits (3 โลก)"] = { en = "Blox Fruits (All 3 Seas)", vi = "Blox Fruits (3 Biển)" },
+    ["ฟาร์ม (Farm)"] = { en = "Farm", vi = "Farm" },
+    ["ทะเล (Sea)"] = { en = "Sea", vi = "Biển (Sea)" },
+    ["เผ่า (Race V4)"] = { en = "Race", vi = "Tộc (Race)" },
+    ["เกาะพิเศษ (Islands)"] = { en = "Islands", vi = "Đảo (Islands)" },
+    ["เควส / ไอเทม (Quests/Items)"] = { en = "Quests/Items", vi = "Nhiệm Vụ / Vật Phẩm" },
+    ["ผลไม้ / เรด (Fruit/Raid)"] = { en = "Fruit/Raid", vi = "Trái / Raid" },
+    ["ตกปลา (Fishing)"] = { en = "Fishing", vi = "Câu Cá" },
+    ["ย้ายเซิร์ฟ (Hop)"] = { en = "Hop", vi = "Đổi Server" },
+    ["สถานะ (Status)"] = { en = "Status", vi = "Trạng Thái" },
+    ["PvP"] = { en = "PvP", vi = "PvP" },
+    ["วาร์ป (Teleport)"] = { en = "Teleport", vi = "Dịch Chuyển" },
+    ["มอง (Visual)"] = { en = "Visual", vi = "Hiển Thị (ESP)" },
+    ["เว็บฮุค (Webhook)"] = { en = "Webhook", vi = "Webhook" },
+    ["Blox Fruits PvP"] = { en = "Blox Fruits PvP", vi = "Blox Fruits PvP" },
+    ["มองคน (ESP)"] = { en = "ESP", vi = "ESP" },
+    ["การเคลื่อนที่และพื้นที่น้ำ"] = { en = "Movement & Water", vi = "Di Chuyển & Mặt Nước" },
+    ["ความเร็วในการวิ่ง (WalkSpeed)"] = { en = "WalkSpeed", vi = "Tốc Độ Chạy (WalkSpeed)" },
+    ["เปิดใช้วิ่งเร็ว"] = { en = "Enable WalkSpeed", vi = "Bật Chạy Nhanh" },
+    ["ความสูงในการกระโดด (JumpPower)"] = { en = "JumpPower", vi = "Lực Nhảy (JumpPower)" },
+    ["เปิดใช้กระโดดสูง"] = { en = "Enable JumpPower", vi = "Bật Nhảy Cao" },
+    ["กระโดดไม่จำกัด (Infinity Jump)"] = { en = "Infinity Jump", vi = "Nhảy Vô Hạn" },
+    ["ระยะและความเร็วในการแดช (Dash)"] = { en = "Dash Speed / Length", vi = "Tốc Độ / Độ Xa Lướt (Dash)" },
+    ["เปิดใช้แดชเร็ว"] = { en = "Enable Dash Boost", vi = "Bật Tăng Tốc Lướt" },
+    ["เดินบนน้ำไม่จมน้ำ"] = { en = "Walk On Water", vi = "Đi Trên Mặt Nước" },
+    ["การต่อสู้และเผ่า"] = { en = "Combat & Race", vi = "Chiến Đấu & Tộc" },
+    ["ออโต้ตีธรรมดารัว (Auto M1)"] = { en = "Auto M1 Fast Attack", vi = "Tự Động Đánh Thường Nhanh (M1)" },
+    ["เปิดเผ่า V3 อัตโนมัติ"] = { en = "Auto Race V3", vi = "Tự Bật Tộc V3" },
+    ["เปิดเผ่า V4 อัตโนมัติ"] = { en = "Auto Race V4", vi = "Tự Bật Tộc V4" },
+    ["ระบบช่วยเล็ง (Silent Aim & FOV)"] = { en = "Silent Aim & FOV", vi = "Hỗ Trợ Ngắm (Silent Aim & FOV)" },
+    ["เปิดใช้งาน Silent Aim (หักเหสกิลเข้าเป้า)"] = { en = "Enable Silent Aim", vi = "Bật Silent Aim" },
+    ["โหมดล็อกเป้า"] = { en = "Target Lock Mode", vi = "Chế Độ Khóa Mục Tiêu" },
+    ["วง FOV"] = { en = "FOV Circle", vi = "Vòng FOV" },
+    ["รอบตัว 360°"] = { en = "360° Around", vi = "Xung Quanh 360°" },
+    ["จุดที่ล็อกบนตัวศัตรู"] = { en = "Target Part", vi = "Vị Trí Khóa Mục Tiêu" },
+    ["ลำตัว (HumanoidRootPart)"] = { en = "Torso (HumanoidRootPart)", vi = "Thân (HumanoidRootPart)" },
+    ["หัว (Head)"] = { en = "Head", vi = "Đầu (Head)" },
+    ["อกบน (UpperTorso)"] = { en = "Upper Torso", vi = "Ngực Trên (UpperTorso)" },
+    ["แสดงวง FOV สีเขียว"] = { en = "Show Green FOV Circle", vi = "Hiện Vòng FOV Xanh" },
+    ["ขนาดวง FOV"] = { en = "FOV Size", vi = "Kích Thước Vòng FOV" },
+    ["ตั้งค่า ESP มองผู้เล่น"] = { en = "Player ESP Settings", vi = "Cài Đặt ESP Người Chơi" },
+    ["เปิดใช้งาน ESP มองผู้เล่น"] = { en = "Enable Player ESP", vi = "Bật ESP Người Chơi" },
+    ["เลือกรายละเอียดที่ต้องการแสดง"] = { en = "Display Details", vi = "Chi Tiết Hiển Thị" },
+    ["แสดงชื่อผู้เล่น"] = { en = "Show Player Name", vi = "Hiện Tên Người Chơi" },
+    ["แสดงเลเวล (Lv.)"] = { en = "Show Level (Lv.)", vi = "Hiện Cấp Độ (Lv.)" },
+    ["แสดงฝั่ง (โจรสลัด / ทหารเรือ)"] = { en = "Show Team (Pirates / Marines)", vi = "Hiện Phe (Hải Tặc / Hải Quân)" },
+    ["แสดงสถานะเปิด-ปิด PvP"] = { en = "Show PvP ON/OFF Status", vi = "Hiện Trạng Thái PvP" },
+    ["แสดงหลอดเลือดและค่า HP"] = { en = "Show Health Bar & HP", vi = "Hiện Thanh Máu & HP" },
+    ["แสดงระยะทาง (m)"] = { en = "Show Distance (m)", vi = "Hiện Khoảng Cách (m)" },
+}
+
+local WORLD_LANGS = {
+    { code = "ja", name = "日本語 (Japan / ญี่ปุ่น)" },
+    { code = "ko", name = "한국어 (Korea / เกาหลี)" },
+    { code = "zh-CN", name = "简体中文 (China / จีน)" },
+    { code = "zh-TW", name = "繁體中文 (Taiwan / ไต้หวัน)" },
+    { code = "id", name = "Bahasa Indonesia (Indonesia / อินโดนีเซีย)" },
+    { code = "ms", name = "Bahasa Melayu (Malaysia / มาเลเซีย)" },
+    { code = "tl", name = "Tagalog / Filipino (Philippines / ฟิลิปปินส์)" },
+    { code = "my", name = "မြန်မာဘာသာ (Myanmar / เมียนมา)" },
+    { code = "lo", name = "ພາສາລາວ (Laos / ลาว)" },
+    { code = "km", name = "ភាសាខ្មែរ (Cambodia / กัมพูชา)" },
+    { code = "hi", name = "हिन्दी (India / อินเดีย)" },
+    { code = "bn", name = "বাংলা (Bangladesh / บังกลาเทศ)" },
+    { code = "ur", name = "اردو (Pakistan / ปากีสถาน)" },
+    { code = "ar", name = "العربية (Arabic / อาหรับ)" },
+    { code = "fa", name = "فارسی (Iran / อิหร่าน)" },
+    { code = "tr", name = "Türkçe (Turkey / ตุรกี)" },
+    { code = "ru", name = "Русский (Russia / รัสเซีย)" },
+    { code = "uk", name = "Українська (Ukraine / ยูเครน)" },
+    { code = "pl", name = "Polski (Poland / โปแลนด์)" },
+    { code = "de", name = "Deutsch (Germany / เยอรมนี)" },
+    { code = "fr", name = "Français (France / ฝรั่งเศส)" },
+    { code = "es", name = "Español (Spain / สเปน)" },
+    { code = "pt", name = "Português (Brazil / Portugal / โปรตุเกส)" },
+    { code = "it", name = "Italiano (Italy / อิตาลี)" },
+    { code = "nl", name = "Nederlands (Netherlands / เนเธอร์แลนด์)" },
+    { code = "sv", name = "Svenska (Sweden / สวีเดน)" },
+    { code = "no", name = "Norsk (Norway / นอร์เวย์)" },
+    { code = "da", name = "Dansk (Denmark / เดนมาร์ก)" },
+    { code = "fi", name = "Suomi (Finland / ฟินแลนด์)" },
+    { code = "el", name = "Ελληνικά (Greece / กรีซ)" },
+    { code = "cs", name = "Čeština (Czech / เช็ก)" },
+    { code = "ro", name = "Română (Romania / โรมาเนีย)" },
+    { code = "hu", name = "Magyar (Hungary / ฮังการี)" },
+    { code = "he", name = "עברית (Israel / อิสราเอล)" },
+    { code = "sw", name = "Kiswahili (Kenya / Tanzania)" },
+    { code = "af", name = "Afrikaans (South Africa)" },
+    { code = "bg", name = "Български (Bulgaria)" },
+    { code = "hr", name = "Hrvatski (Croatia)" },
+    { code = "sr", name = "Српски (Serbia)" },
+    { code = "sk", name = "Slovenčina (Slovakia)" },
+    { code = "ca", name = "Català (Catalan)" },
+    { code = "ne", name = "नेपाली (Nepal / เนปาล)" },
+    { code = "si", name = "සිංහල (Sri Lanka / ศรีลังกา)" },
+    { code = "mn", name = "Монгол (Mongolia / มองโกเลีย)" },
+    { code = "kk", name = "Қазақша (Kazakhstan)" },
+    { code = "uz", name = "Oʻzbek (Uzbekistan)" }
+}
+
+local DYNAMIC_TR = {}
+
+local function prepareLanguageCache(langCode)
+    if not langCode or langCode == "th" or langCode == "en" or langCode == "vi" then return end
+    if DYNAMIC_TR[langCode] then return end
+    DYNAMIC_TR[langCode] = {}
+
+    local cachePath = "YamiHub_Lang_" .. tostring(langCode):gsub("[^%w%-_]", "") .. ".json"
+    if isfile and readfile and isfile(cachePath) then
+        local okR, raw = pcall(readfile, cachePath)
+        if okR and raw and raw ~= "" then
+            local okJ, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+            if okJ and type(decoded) == "table" then
+                DYNAMIC_TR[langCode] = decoded
+                return
+            end
+        end
+    end
+
+    -- แปลข้อความจากฐานภาษาอังกฤษเป็นภาษาที่เลือกแบบแบ่งชุด (รองรับทุกภาษาทั่วโลก)
+    local keys = {}
+    for thKey, _ in pairs(TR) do
+        table.insert(keys, thKey)
+    end
+
+    local batchSize = 16
+    for idx = 1, #keys, batchSize do
+        local batchKeys = {}
+        local enLines = {}
+        for j = idx, math.min(idx + batchSize - 1, #keys) do
+            local k = keys[j]
+            local enText = (TR[k] and TR[k].en) or k
+            table.insert(batchKeys, k)
+            table.insert(enLines, tostring(enText):gsub("\n", " "))
+        end
+        local joined = table.concat(enLines, "\n")
+        local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl="
+            .. HttpService:UrlEncode(langCode) .. "&dt=t&q=" .. HttpService:UrlEncode(joined)
+        local okHttp, body = pcall(function() return game:HttpGet(url) end)
+        if okHttp and type(body) == "string" and body ~= "" then
+            local okDec, res = pcall(function() return HttpService:JSONDecode(body) end)
+            if okDec and type(res) == "table" and type(res[1]) == "table" then
+                local fullTrans = ""
+                for _, seg in ipairs(res[1]) do
+                    if type(seg) == "table" and type(seg[1]) == "string" then
+                        fullTrans = fullTrans .. seg[1]
+                    end
+                end
+                local outLines = {}
+                for line in (fullTrans .. "\n"):gmatch("(.-)\n") do
+                    table.insert(outLines, line)
+                end
+                for bIdx, origKey in ipairs(batchKeys) do
+                    local translated = outLines[bIdx]
+                    if translated and translated ~= "" then
+                        DYNAMIC_TR[langCode][origKey] = translated
+                    end
+                end
+            end
+        end
+    end
+
+    if writefile then
+        pcall(function()
+            writefile(cachePath, HttpService:JSONEncode(DYNAMIC_TR[langCode]))
+        end)
+    end
+end
+
+local function tr(thText)
+    if currentLang == "th" then return thText end
+    local entry = TR[thText]
+    if entry and entry[currentLang] then
+        return entry[currentLang]
+    end
+    local dyn = DYNAMIC_TR[currentLang]
+    if dyn and dyn[thText] and dyn[thText] ~= "" then
+        return dyn[thText]
+    end
+    if entry and entry.en then
+        return entry.en
+    end
+    return thText
+end
+
+local function loadAutoResumeState()
+    if not isfile or not readfile then return {} end
+    local ok, raw = pcall(function()
+        return isfile(AUTO_RESUME_FILE) and readfile(AUTO_RESUME_FILE) or nil
+    end)
+    if ok and raw and raw ~= "" then
+        local okJ, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if okJ and type(data) == "table" then
+            return data
+        end
+    end
+    return {}
+end
+
+local function saveAutoResumeState(langVal, mapId, active)
+    if not writefile then return end
+    local prev = loadAutoResumeState()
+    if langVal then prev.lang = langVal end
+    if type(prev.autoResumeMaps) ~= "table" then prev.autoResumeMaps = {} end
+    if active ~= nil and mapId then
+        prev.autoResumeMaps[tostring(mapId)] = (active == true)
+        prev.autoResumeActive = active
+        prev.autoResumeMapId = active and mapId or nil
+    end
+    pcall(function()
+        writefile(AUTO_RESUME_FILE, HttpService:JSONEncode(prev))
+    end)
+end
+
+local function saveMapAutoFarmSettings(mapId, settingsTbl)
+    if not writefile or not mapId or type(settingsTbl) ~= "table" then return end
+    local prev = loadAutoResumeState()
+    if type(prev.mapAutoFarmSettings) ~= "table" then
+        prev.mapAutoFarmSettings = {}
+    end
+    local key = tostring(mapId)
+    if type(prev.mapAutoFarmSettings[key]) ~= "table" then
+        prev.mapAutoFarmSettings[key] = {}
+    end
+    for k, v in pairs(settingsTbl) do
+        prev.mapAutoFarmSettings[key][k] = v
+    end
+    pcall(function()
+        writefile(AUTO_RESUME_FILE, HttpService:JSONEncode(prev))
+    end)
+end
+
+local function loadMapAutoFarmSettings(mapId)
+    if not mapId then return nil end
+    local prev = loadAutoResumeState()
+    if type(prev.mapAutoFarmSettings) == "table" then
+        return prev.mapAutoFarmSettings[tostring(mapId)]
+    end
+    return nil
+end
+
+local function clearMapAutoFarmSettings()
+    if not writefile then return end
+    local prev = loadAutoResumeState()
+    prev.mapAutoFarmSettings = {}
+    prev.autoResumeMaps = {}
+    prev.autoResumeActive = false
+    prev.autoResumeMapId = nil
+    pcall(function()
+        writefile(AUTO_RESUME_FILE, HttpService:JSONEncode(prev))
+    end)
+end
+
+local function setAutoFarmResume(mapId, active)
+    activeAutoResumeMapId = active and mapId or nil
+    saveAutoResumeState(currentLang, mapId, active)
+end
+
+
+--================ โหลด WindUI (Lazy + Safe pcall เพื่อไม่ให้ค้างตอนเริ่มสคริปต์) =================
+local WindUI = nil
+local function ensureWindUI()
+    if WindUI then return WindUI end
+    print("[YamiHub] Loading WindUI...")
+    local ok, res = pcall(function()
+        local raw = game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua")
+        local fn, err = loadstring(raw)
+        if not fn then error(err or "loadstring WindUI failed") end
+        return fn()
+    end)
+    if ok and res then
+        WindUI = res
+        return WindUI
+    else
+        yamiReportError("โหลด WindUI ไม่สำเร็จ: " .. tostring(res))
+        return nil
+    end
+end
+
+--================ ตั้งค่ารูปพื้นหลัง (ระบบแปลง Decal เป็น Image อัตโนมัติเหมือน UI เดิม) ================
+local IMAGE_ID = 98894664946527
+local REAL_IMAGE_ID = nil
+local IMAGE_TRANSPARENCY = 0.62
+
+local function resolveBackgroundImage()
+    local realId = REAL_IMAGE_ID
+    local cacheFile = "imgcache_" .. IMAGE_ID .. ".txt"
+
+    if not realId and isfile and readfile then
+        local ok, saved = pcall(function()
+            return isfile(cacheFile) and readfile(cacheFile) or nil
+        end)
+        if ok and saved and saved:match("^%d+$") then
+            realId = saved
+        end
+    end
+
+    if not realId then
+        local ok, body = pcall(function()
+            return game:HttpGet("https://assetdelivery.roblox.com/v1/asset/?id=" .. IMAGE_ID)
+        end)
+        if ok and body then
+            realId = body:match("<url>[^<]-id=(%d+)</url>")
+            if realId and writefile then
+                pcall(writefile, cacheFile, realId)
+            end
+        end
+    end
+
+    return "rbxassetid://" .. (realId or IMAGE_ID)
+end
+
+local bgImageContent = "rbxassetid://" .. IMAGE_ID
+task.spawn(function()
+    local resolved = resolveBackgroundImage()
+    if resolved and resolved ~= "" then
+        bgImageContent = resolved
+    end
+end)
+
+-- สร้างหน้าต่าง WindUI พร้อมส่ง Background ไปด้วย
+
+--========================================================
+-- หน้าต่าง Launcher แยกสำหรับเลือกแมพก่อนเข้าสู่สคริปต์หลัก
+--========================================================
+local _S = {}
+_S.espTracersEnabled = false
+_S.tracerOrigin = "Bottom"
+_S.tracerTarget = "Torso"
+_S.espBox2DEnabled = false
+_S.espBox3DEnabled = false
+_S.espNameEnabled = false
+_S.espHealthBarEnabled = false
+_S.espDistanceEnabled = false
+_S.tracerColor = Color3.fromRGB(255, 50, 50)
+_S.boxColor = Color3.fromRGB(0, 255, 100)
+_S.nameColor = Color3.fromRGB(0, 200, 255)
+
+_S.duelFovShow = false
+_S.duelFovRadius = 150
+_S.duelFovColor = Color3.fromRGB(0, 255, 170)
+_S.duelTargetPart = "Head"
+_S.duelTargetMode = "Enemy"
+_S.duelAimbotEnabled = false
+_S.duelWallCheckEnabled = false
+_S.duelAutoShootEnabled = false
+_S.duelRapidEnabled = false
+_S.duelAutoFarmEnabled = false
+_S.duelFarmMode = "1v1"
+_S.duelFarmStyle = "Normal" -- "Normal" | "Fast"
+_S.duelAutoCamTargetPos = nil
+_S.duelAutoCamSmoothedPos = nil
+_S.duelAutoCamSmoothSpeed = 14
+_S.duelAutoCamInstantLock = false
+_S.duelAutoMoveDir = nil
+_S.duelAutoHvHCFrame = nil
+_S.duelArenaOrigin = nil
+
+function _S.getDuelFarmStyleLabel(style)
+    if style == "Fast" then
+        return tr("แบบเร่งด่วน (ล็อกเป้า + ยิงไว)")
+    elseif style == "HvH" then
+        return tr("แบบโปรชนโปร (ลอยฟ้า + วาร์ปหลบ + ยิงเมื่อหมดเวลา)")
+    end
+    return tr("แบบปกติ (เนียน ไม่ล็อกทะลุกำแพง)")
+end
+
+function _S.normalizeDuelFarmStyle(val)
+    if val == "Fast" or val == "HvH" then return val end
+    return "Normal"
+end
+
+_S.tsbCharacters = {
+    { id = "Bald",     name = "Saitama (Bald)",       combo = { 3, "M1", 1, 2, 4 } },
+    { id = "Hunter",   name = "Garou (Hunter)",       combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Cyborg",   name = "Genos (Cyborg)",       combo = { 2, 1, 3, 4 } },
+    { id = "Ninja",    name = "Sonic (Ninja)",        combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Batter",   name = "Metal Bat (Batter)",   combo = { 1, 3, "M1", 2, 4 } },
+    { id = "Blade",    name = "Atomic Samurai (Blade)", combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Esper",    name = "Tatsumaki (Esper)",    combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Purple",   name = "Suiryu (Purple)",      combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Tech",     name = "Child Emperor (Tech)", combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Zombie",   name = "Zombieman (Zombie)",   combo = { 1, 2, "M1", 3, 4 } },
+    { id = "KJ",       name = "KJ (Special)",         combo = { 1, 2, "M1", 3, 4 } },
+    { id = "Sorcerer", name = "Gojo (Sorcerer)",      combo = { 1, 2, "M1", 3, 4 } }
+}
+_S.selectedTSBCharId = "Bald"
+_S.selectedTSBTargetName = nil
+_S.tsbAutoComboEnabled = false
+_S.tsbRetreatOnCd = false
+_S.tsbDodgeMapUlt = true
+
+_S.huntAutoPointsEnabled = false
+_S.huntAutoAnimalEnabled = false
+_S.huntSelectedRarity = "All"
+_S.huntSortMode = "Price" -- "Price" | "Size"
+_S.huntAutoPlacePets = true
+
+_S.prisonAutoKill = false
+_S.prisonGunsCollectedThisLife = false
+_S.seedAutoTrainEnabled = false
+_S.seedAutoThrowEnabled = false
+_S.seedAutoPerfectMinigame = false
+_S.seedNoGravityEnabled = false
+_S.foodAutoTrainEnabled = false
+_S.foodAutoPerfectMinigame = false
+_S.foodAutoThrowEnabled = false
+_S.foodNoGravityEnabled = false
+_S.ubgAutoFarmEnabled = false
+_S.ubgPlayStyle = "Balanced"
+_S.ubgStyleSwitchReset = false
+_S.ubgNeedFreshRestart = false
+_S.vdAutoFarmEnabled = false
+_S.vdFarmMode = "Normal" -- "Fast" | "Normal"
+_S.vdAutoRescueEnabled = false
+_S.vdRescueTargetName = "All"
+_S.vdAutoGenEnabled = false
+_S.vdAutoKillerEnabled = false
+_S.vdEspKillerEnabled = false
+_S.vdEspSurvivorEnabled = false
+_S.vdEspGenEnabled = false
+_S.ubgDodgePunchEnabled = false
+_S.ubgDodgeFeintEnabled = false
+_S.ubgDodgeUltEnabled = false
+_S.ubgAutoCounterEnabled = false
+_S.ubgSmartUltEnabled = false
+_S.ubgAutoMinigameEnabled = false
+_S.PR = {
+    autoFarm = false,
+    autoTeam = "Pirates",
+    weapon = "Combat (หมัด)",
+    height = 12,
+    speed = 250,
+    autoStats = false,
+    statTarget = "Melee",
+    fruitEsp = false,
+    autoCollectFruit = false,
+    autoRandomFruit = false
+}
+
+function _S.isBloxFruitsMap(mid)
+    return mid == 85211729168715 or mid == 79091703265657 or mid == 100117331123089
+        or mid == 2753915549 or mid == 4442272183 or mid == 7449423635
+end
+
+function _S.getBloxFruitsSea()
+    _S.pid = game.PlaceId
+    if _S.pid == 79091703265657 or _S.pid == 4442272183 then return 2 end
+    if _S.pid == 100117331123089 or _S.pid == 7449423635 then return 3 end
+    return 1
+end
+
+_S.BF = {
+    sea = _S.getBloxFruitsSea(),
+    walkSpeed = 16,
+    speedEnabled = false,
+    jumpPower = 50,
+    jumpEnabled = false,
+    infJump = false,
+    dashLength = 50,
+    dashEnabled = false,
+    autoM1 = false,
+    autoRaceV3 = false,
+    autoRaceV4 = false,
+    walkOnWater = true,
+    silentAim = false,
+    aimMode = "fov", -- "fov" | "360"
+    fovShow = true,
+    fovRadius = 150,
+    targetPart = "HumanoidRootPart",
+    espPlayers = false,
+    espShowName = true,
+    espShowLevel = true,
+    espShowTeam = true,
+    espShowPvp = true,
+    espShowHp = true,
+    espShowDist = true
+}
+
+local function LaunchYamiHub(selectedMapId, autoResumeFarm)
+if not ensureWindUI() then return end
+local Window = WindUI:CreateWindow({
+    Title = "YamiHub",
+    Icon = "zap",
+    Author = "by YamiHub",
+    Folder = "YamiHub",
+    Size = UDim2.fromOffset(600, 460),
+    Transparent = true,
+    Theme = "Dark",
+    Background = bgImageContent,
+    BackgroundImageTransparency = IMAGE_TRANSPARENCY
+})
+
+-- สำรอง: แปะ ImageLabel ลงบน Frame หลักของ WindUI โดยตรง (เผื่อเวอร์ชัน WindUI ไม่รองรับ Background ใน CreateWindow)
+task.spawn(function()
+    task.wait(0.4)
+    local parentGui = (gethui and gethui()) or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not parentGui then return end
+
+    local targetFrame = nil
+    pcall(function()
+        if Window.UIElements and Window.UIElements.Main then
+            targetFrame = Window.UIElements.Main
+        end
+    end)
+
+    if not targetFrame then
+        for _, g in ipairs(parentGui:GetChildren()) do
+            if g:IsA("ScreenGui") and g.Name:lower():find("wind") then
+                for _, d in ipairs(g:GetDescendants()) do
+                    if d:IsA("Frame") and d.AbsoluteSize.X >= 400 and d.AbsoluteSize.Y >= 300 then
+                        targetFrame = d
+                        break
+                    end
+                end
+            end
+            if targetFrame then break end
+        end
+    end
+
+    if targetFrame and not targetFrame:FindFirstChild("YamiCustomBG") then
+        local bgImg = Instance.new("ImageLabel")
+        bgImg.Name = "YamiCustomBG"
+        bgImg.Size = UDim2.fromScale(1, 1)
+        bgImg.Position = UDim2.fromScale(0, 0)
+        bgImg.BackgroundTransparency = 1
+        bgImg.ScaleType = Enum.ScaleType.Crop
+        bgImg.Image = bgImageContent
+        bgImg.ImageTransparency = IMAGE_TRANSPARENCY
+        bgImg.ZIndex = 0
+        bgImg.Parent = targetFrame
+        local corner = Instance.new("UICorner", bgImg)
+        corner.CornerRadius = UDim.new(0, 12)
+
+        -- แผ่นฟิล์มสีดำทับรูปพื้นหลังให้อ่านข้อความบนแถบ/ปุ่มได้ชัดเจน
+        local darkOverlay = Instance.new("Frame")
+        darkOverlay.Name = "YamiDarkOverlay"
+        darkOverlay.Size = UDim2.fromScale(1, 1)
+        darkOverlay.Position = UDim2.fromScale(0, 0)
+        darkOverlay.BackgroundColor3 = Color3.fromRGB(10, 10, 16)
+        darkOverlay.BackgroundTransparency = 0.32
+        darkOverlay.BorderSizePixel = 0
+        darkOverlay.ZIndex = 1
+        darkOverlay.Parent = targetFrame
+        Instance.new("UICorner", darkOverlay).CornerRadius = UDim.new(0, 12)
+
+        pcall(function() ContentProvider:PreloadAsync({ bgImg }) end)
+    end
+end)
+
+--========================================================
+-- แท็บที่ 1: หน้าหลัก (Main)
+--========================================================
+local mainTab = Window:Tab({ Title = tr("หน้าหลัก"), Icon = "home" })
+
+local speedEnabled = false
+local speedValue = 16
+local noclipEnabled = false
+local infinityJumpEnabled = false
+local fullBrightActive = false
+
+mainTab:Section({ Title = tr("⚡ วิ่งเร็ว & ทะลุกำแพง (Noclip)") })
+local uiRefs = {}
+uiRefs.speedEnabled = mainTab:Toggle({
+    Title = tr("เปิด-ปิด วิ่งเร็ว"),
+    Default = false,
+    Callback = function(state) speedEnabled = state end
+})
+mainTab:Slider({
+    Title = tr("ความเร็ววิ่ง (WalkSpeed)"),
+    Step = 1,
+    Value = {
+        Min = 1,
+        Max = 500,
+        Default = 16
+    },
+    Callback = function(value)
+        speedValue = tonumber(value) or 16
+    end
+})
+uiRefs.noclipEnabled = mainTab:Toggle({
+    Title = tr("เปิด-ปิด ทะลุกำแพง (Noclip)"),
+    Default = false,
+    Callback = function(state) noclipEnabled = state end
+})
+
+mainTab:Section({ Title = tr("🎯 วาร์ป / บินไปหาผู้เล่น") })
+local selectedTargetPlayer = nil
+local playerTravelMode = "Teleport"
+
+local function getPlayerNames()
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then table.insert(list, p.Name) end
+    end
+    if #list == 0 then table.insert(list, tr("ไม่มีผู้เล่นอื่น")) end
+    return list
+end
+
+local pNamesInit = getPlayerNames()
+local playerDropdown = mainTab:Dropdown({
+    Title = tr("เลือกชื่อผู้เล่น"),
+    Values = pNamesInit,
+    Value = pNamesInit[1],
+    Callback = function(val)
+        selectedTargetPlayer = val
+    end
+})
+
+mainTab:Button({
+    Title = tr("🔄 อัปเดตรายชื่อผู้เล่น"),
+    Callback = function()
+        if playerDropdown and playerDropdown.Refresh then
+            playerDropdown:Refresh(getPlayerNames())
+        end
+    end
+})
+
+mainTab:Dropdown({
+    Title = tr("โหมดเดินทาง"),
+    Values = { "Teleport", "Fly" },
+    Value = "Teleport",
+    Callback = function(val) playerTravelMode = val end
+})
+
+mainTab:Button({
+    Title = tr("🚀 เดินทางไปหาเป้าหมายที่เลือก"),
+    Callback = function()
+        pcall(function()
+            if not selectedTargetPlayer then return end
+            local targetP = Players:FindFirstChild(selectedTargetPlayer)
+            if targetP and targetP.Character and targetP.Character:FindFirstChild("HumanoidRootPart") then
+                local targetHrp = targetP.Character.HumanoidRootPart
+                local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if myHrp then
+                    local destCF = targetHrp.CFrame * CFrame.new(0, 0, 3)
+                    if playerTravelMode == "Teleport" then
+                        myHrp.CFrame = destCF
+                    else
+                        TweenService:Create(myHrp, TweenInfo.new(1.5, Enum.EasingStyle.Linear), { CFrame = destCF }):Play()
+                    end
+                end
+            end
+        end)
+    end
+})
+
+mainTab:Section({ Title = tr("🌌 ระบบเสริม") })
+uiRefs.infinityJumpEnabled = mainTab:Toggle({
+    Title = tr("เปิด-ปิด Infinity Jump"),
+    Default = false,
+    Callback = function(state) infinityJumpEnabled = state end
+})
+uiRefs.fullBrightActive = mainTab:Toggle({
+    Title = tr("เปิด-ปิด ตาสว่าง (Full Bright)"),
+    Default = false,
+    Callback = function(state) fullBrightActive = state end
+})
+
+--========================================================
+-- แท็บที่ 2: จำลองเดลต้า (Delta Hub)
+--========================================================
+local deltaTab = Window:Tab({ Title = tr("จำลองเดลต้า"), Icon = "terminal" })
+local customScriptInput = ""
+local loopExecuteActive = false
+local loopSpeedInterval = 0.1
+
+deltaTab:Input({
+    Title = tr("โค้ดสคริปต์ / รีโมท"),
+    Placeholder = tr("วางโค้ดสคริปต์ที่นี่"),
+    Callback = function(text) customScriptInput = text end
+})
+deltaTab:Input({
+    Title = tr("ความเร็วรันวนลูป (วินาที)"),
+    Placeholder = tr("เช่น 0.05 หรือ 1"),
+    Callback = function(text)
+        local n = tonumber(text)
+        if n and n > 0 then loopSpeedInterval = n end
+    end
+})
+deltaTab:Button({
+    Title = tr("▶️ รันสคริปต์ครั้งเดียว"),
+    Callback = function()
+        pcall(function()
+            if customScriptInput ~= "" then
+                local fn = loadstring(customScriptInput)
+                if fn then fn() end
+            end
+        end)
+    end
+})
+deltaTab:Toggle({
+    Title = tr("🔁 รันวนลูป (Loop Execute)"),
+    Default = false,
+    Callback = function(state) loopExecuteActive = state end
+})
+
+--========================================================
+-- แท็บที่ 3: มองผู้เล่น (ESP Hub)
+--========================================================
+local espTab = Window:Tab({ Title = tr("มองผู้เล่น"), Icon = "eye" })
+espTab:Section({ Title = tr("📍 เส้นโยง (Tracers)") })
+espTab:Toggle({ Title = tr("เปิด-ปิด เส้นโยง (Tracers)"), Default = false, Callback = function(s) _S.espTracersEnabled = s end })
+espTab:Colorpicker({ Title = tr("🎨 สีเส้นโยง (Tracer Color)"), Default = _S.tracerColor, Callback = function(c) _S.tracerColor = c end })
+espTab:Dropdown({ Title = tr("จุดเริ่มเส้นโยง"), Values = { "Bottom", "Middle", "Top" }, Value = "Bottom", Callback = function(v) _S.tracerOrigin = v end })
+espTab:Dropdown({ Title = "จุดชี้ออกจากศัตรู", Values = { "Torso", "Head", "Feet" }, Value = "Torso", Callback = function(v) _S.tracerTarget = v end })
+
+espTab:Section({ Title = tr("📦 กรอบสี่เหลี่ยม (2D / 3D Box)") })
+espTab:Toggle({ Title = tr("เปิด-ปิด กรอบ 2D Box"), Default = false, Callback = function(s) _S.espBox2DEnabled = s end })
+espTab:Toggle({ Title = tr("เปิด-ปิด กรอบ 3D Box"), Default = false, Callback = function(s) _S.espBox3DEnabled = s end })
+espTab:Colorpicker({ Title = tr("🎨 สีกรอบ 2D / 3D Box"), Default = _S.boxColor, Callback = function(c) _S.boxColor = c end })
+
+espTab:Section({ Title = tr("🏷️ ชื่อ, เลือด และระยะทาง") })
+espTab:Toggle({ Title = tr("เปิด-ปิด ชื่อ (Name ESP)"), Default = false, Callback = function(s) _S.espNameEnabled = s end })
+espTab:Toggle({ Title = tr("เปิด-ปิด หลอดเลือด (Health Bar)"), Default = false, Callback = function(s) _S.espHealthBarEnabled = s end })
+espTab:Toggle({ Title = tr("เปิด-ปิด ระยะทาง (Distance)"), Default = false, Callback = function(s) _S.espDistanceEnabled = s end })
+espTab:Colorpicker({ Title = tr("🎨 สีตัวหนังสือ (ชื่อ & ระยะทาง)"), Default = _S.nameColor, Callback = function(c) _S.nameColor = c end })
+
+--========================================================
+-- แท็บที่ 4: การดวลในห้องปิด
+--========================================================
+
+-- โหลดค่าตั้งค่าออโต้ฟาร์มเฉพาะแมพที่บันทึกไว้ล่วงหน้า (เฉพาะออโต้ฟาร์มของแต่ละแมพ)
+do
+    local savedMapFarm = loadMapAutoFarmSettings(selectedMapId)
+    if type(savedMapFarm) == "table" then
+        if selectedMapId == 84305192589317 then
+            if savedMapFarm.duelFarmMode then _S.duelFarmMode = savedMapFarm.duelFarmMode end
+            if savedMapFarm.duelFarmStyle then _S.duelFarmStyle = _S.normalizeDuelFarmStyle(savedMapFarm.duelFarmStyle) end
+        elseif selectedMapId == 134649509355224 then
+            if savedMapFarm.huntSelectedRarity then _S.huntSelectedRarity = savedMapFarm.huntSelectedRarity end
+            if savedMapFarm.huntSortMode then _S.huntSortMode = savedMapFarm.huntSortMode end
+        elseif selectedMapId == 13621938427 then
+            if savedMapFarm.ubgPlayStyle then _S.ubgPlayStyle = savedMapFarm.ubgPlayStyle end
+        elseif selectedMapId == 93978595733734 then
+            if savedMapFarm.vdFarmMode then _S.vdFarmMode = (savedMapFarm.vdFarmMode == "Fast") and "Fast" or "Normal" end
+        elseif selectedMapId == 75616037906915 then
+            if savedMapFarm.prAutoTeam then _S.PR.autoTeam = (savedMapFarm.prAutoTeam == "Marines") and "Marines" or "Pirates" end
+            if savedMapFarm.prWeaponChoice then _S.PR.weapon = savedMapFarm.prWeaponChoice end
+            if tonumber(savedMapFarm.prFarmHeight) then _S.PR.height = tonumber(savedMapFarm.prFarmHeight) end
+            if tonumber(savedMapFarm.prTweenSpeed) then _S.PR.speed = tonumber(savedMapFarm.prTweenSpeed) end
+            if savedMapFarm.prAutoStatTarget then _S.PR.statTarget = savedMapFarm.prAutoStatTarget end
+        end
+    end
+end
+
+if selectedMapId == 84305192589317 then
+local duelTab = Window:Tab({ Title = tr("การดวลในห้องปิด"), Icon = "crosshair" })
+
+uiRefs.duelFovShow = duelTab:Toggle({ Title = tr("แสดงวง FOV"), Default = false, Callback = function(s) _S.duelFovShow = s end })
+duelTab:Slider({
+    Title = tr("ปรับขนาดวง FOV"),
+    Step = 1,
+    Value = { Min = 1, Max = 2000, Default = 150 },
+    Callback = function(value) _S.duelFovRadius = tonumber(value) or 150 end
+})
+duelTab:Colorpicker({
+    Title = tr("สีวง FOV"),
+    Default = _S.duelFovColor,
+    Callback = function(c) _S.duelFovColor = c end
+})
+duelTab:Dropdown({
+    Title = tr("ตำแหน่งล็อกเป้าหมาย"),
+    Values = { "Head", "Torso", "Feet" },
+    Value = "Head",
+    Callback = function(v) _S.duelTargetPart = v end
+})
+duelTab:Dropdown({
+    Title = tr("โหมดเป้าหมาย"),
+    Values = { "Enemy", "All" },
+    Value = "Enemy",
+    Callback = function(v) _S.duelTargetMode = v end
+})
+uiRefs.duelAimbotEnabled = duelTab:Toggle({ Title = tr("ล็อกเป้าอัตโนมัติ"), Default = false, Callback = function(s) _S.duelAimbotEnabled = s end })
+uiRefs.duelWallCheckEnabled = duelTab:Toggle({ Title = tr("เช็คกำแพง"), Default = false, Callback = function(s) _S.duelWallCheckEnabled = s end })
+uiRefs.duelAutoShootEnabled = duelTab:Toggle({ Title = tr("ยิงอัตโนมัติ"), Default = false, Callback = function(s) _S.duelAutoShootEnabled = s end })
+uiRefs.duelRapidEnabled = duelTab:Toggle({
+    Title = tr("รีโหลดไว"),
+    Default = false,
+    Callback = function(s)
+        _S.duelRapidEnabled = s
+        pcall(function()
+            local cs = require(ReplicatedStorage.Modules.WeaponController.ChamberSystem)
+            cs.GetAnimSpeedBonus = function() return s and 0.25 or 0 end
+        end)
+    end
+})
+uiRefs.duelFarmMode = duelTab:Dropdown({
+    Title = tr("โหมดฟาร์ม"),
+    Values = { "1v1", "2v2", "3v3" },
+    Value = _S.duelFarmMode or "1v1",
+    Callback = function(v)
+        _S.duelFarmMode = v or "1v1"
+        saveMapAutoFarmSettings(84305192589317, { duelFarmMode = _S.duelFarmMode, duelFarmStyle = _S.duelFarmStyle })
+    end
+})
+uiRefs.duelFarmStyle = duelTab:Dropdown({
+    Title = tr("รูปแบบออโต้ฟาร์มเงิน"),
+    Values = {
+        tr("แบบปกติ (เนียน ไม่ล็อกทะลุกำแพง)"),
+        tr("แบบเร่งด่วน (ล็อกเป้า + ยิงไว)"),
+        tr("แบบโปรชนโปร (ลอยฟ้า + วาร์ปหลบ + ยิงเมื่อหมดเวลา)")
+    },
+    Value = _S.getDuelFarmStyleLabel(_S.duelFarmStyle),
+    Callback = function(v)
+        if v == tr("แบบเร่งด่วน (ล็อกเป้า + ยิงไว)") then
+            _S.duelFarmStyle = "Fast"
+        elseif v == tr("แบบโปรชนโปร (ลอยฟ้า + วาร์ปหลบ + ยิงเมื่อหมดเวลา)") then
+            _S.duelFarmStyle = "HvH"
+        else
+            _S.duelFarmStyle = "Normal"
+        end
+        if _S.duelFarmStyle == "Fast" or _S.duelFarmStyle == "HvH" then
+            pcall(function()
+                WindUI:Notify({
+                    Title = tr("คำเตือนความเสี่ยงแบน"),
+                    Content = tr("โหมดนี้มีความเสี่ยงถูกแบนสูง! แนะนำให้ใช้แบบที่ 1 (ปกติ) เพื่อความปลอดภัยกว่า"),
+                    Duration = 5
+                })
+            end)
+        end
+        saveMapAutoFarmSettings(84305192589317, { duelFarmMode = _S.duelFarmMode, duelFarmStyle = _S.duelFarmStyle })
+    end
+})
+uiRefs.duelAutoFarmEnabled = duelTab:Toggle({
+    Title = tr("ออโต้ฟาร์มเงิน"),
+    Default = false,
+    Callback = function(s)
+        _S.duelAutoFarmEnabled = s
+        if s then
+            saveMapAutoFarmSettings(84305192589317, { duelFarmMode = _S.duelFarmMode, duelFarmStyle = _S.duelFarmStyle })
+            if _S.duelFarmStyle == "Fast" or _S.duelFarmStyle == "HvH" then
+                pcall(function()
+                    WindUI:Notify({
+                        Title = tr("คำเตือนความเสี่ยงแบน"),
+                        Content = tr("โหมดนี้มีความเสี่ยงถูกแบนสูง! แนะนำให้ใช้แบบที่ 1 (ปกติ) เพื่อความปลอดภัยกว่า"),
+                        Duration = 5
+                    })
+                end)
+            end
+        end
+        setAutoFarmResume(84305192589317, s)
+    end
+})
+end -- end duelTab
+
+local configTab = Window:Tab({ Title = tr("การตั้งค่า"), Icon = "settings" })
+
+local CONFIG_FILE = "YamiHub_Config.json"
+
+local function SaveHubConfig()
+    if not writefile then return false end
+    local data = {
+        speedEnabled = speedEnabled,
+        speedValue = speedValue,
+        noclipEnabled = noclipEnabled,
+        infinityJumpEnabled = infinityJumpEnabled,
+        fullBrightActive = fullBrightActive,
+        espTracersEnabled = _S.espTracersEnabled,
+        espBox2DEnabled = _S.espBox2DEnabled,
+        espBox3DEnabled = _S.espBox3DEnabled,
+        espNameEnabled = _S.espNameEnabled,
+        espHealthBarEnabled = _S.espHealthBarEnabled,
+        espDistanceEnabled = _S.espDistanceEnabled,
+        duelFovShow = _S.duelFovShow,
+        duelFovRadius = _S.duelFovRadius,
+        duelTargetPart = _S.duelTargetPart,
+        duelTargetMode = _S.duelTargetMode,
+        duelAimbotEnabled = _S.duelAimbotEnabled,
+        duelWallCheckEnabled = _S.duelWallCheckEnabled,
+        duelAutoShootEnabled = _S.duelAutoShootEnabled,
+        duelRapidEnabled = _S.duelRapidEnabled,
+        duelAutoFarmEnabled = _S.duelAutoFarmEnabled,
+        duelFarmMode = _S.duelFarmMode,
+        duelFarmStyle = _S.duelFarmStyle
+    }
+    local ok = pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode(data))
+    end)
+    return ok
+end
+
+local function applyToggleRef(ref, val)
+    if ref then
+        pcall(function()
+            if type(ref.Set) == "function" then ref:Set(val) end
+        end)
+    end
+end
+
+local function LoadHubConfig()
+    if not (isfile and readfile and isfile(CONFIG_FILE)) then return false end
+    local ok, raw = pcall(readfile, CONFIG_FILE)
+    if not ok or not raw then return false end
+    local okDec, d = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not okDec or type(d) ~= "table" then return false end
+
+    if d.speedEnabled ~= nil then speedEnabled = d.speedEnabled; applyToggleRef(uiRefs.speedEnabled, speedEnabled) end
+    if tonumber(d.speedValue) then speedValue = tonumber(d.speedValue) end
+    if d.noclipEnabled ~= nil then noclipEnabled = d.noclipEnabled; applyToggleRef(uiRefs.noclipEnabled, noclipEnabled) end
+    if d.infinityJumpEnabled ~= nil then infinityJumpEnabled = d.infinityJumpEnabled; applyToggleRef(uiRefs.infinityJumpEnabled, infinityJumpEnabled) end
+    if d.fullBrightActive ~= nil then fullBrightActive = d.fullBrightActive; applyToggleRef(uiRefs.fullBrightActive, fullBrightActive) end
+
+    if d.espTracersEnabled ~= nil then _S.espTracersEnabled = d.espTracersEnabled end
+    if d.espBox2DEnabled ~= nil then _S.espBox2DEnabled = d.espBox2DEnabled end
+    if d.espBox3DEnabled ~= nil then _S.espBox3DEnabled = d.espBox3DEnabled end
+    if d.espNameEnabled ~= nil then _S.espNameEnabled = d.espNameEnabled end
+    if d.espHealthBarEnabled ~= nil then _S.espHealthBarEnabled = d.espHealthBarEnabled end
+    if d.espDistanceEnabled ~= nil then _S.espDistanceEnabled = d.espDistanceEnabled end
+
+    if selectedMapId == 84305192589317 then
+        if d.duelFovShow ~= nil then _S.duelFovShow = d.duelFovShow; applyToggleRef(uiRefs.duelFovShow, _S.duelFovShow) end
+        if tonumber(d.duelFovRadius) then _S.duelFovRadius = tonumber(d.duelFovRadius) end
+        if d.duelTargetPart then _S.duelTargetPart = d.duelTargetPart end
+        if d.duelTargetMode then _S.duelTargetMode = d.duelTargetMode end
+        if d.duelAimbotEnabled ~= nil then _S.duelAimbotEnabled = d.duelAimbotEnabled; applyToggleRef(uiRefs.duelAimbotEnabled, _S.duelAimbotEnabled) end
+        if d.duelWallCheckEnabled ~= nil then _S.duelWallCheckEnabled = d.duelWallCheckEnabled; applyToggleRef(uiRefs.duelWallCheckEnabled, _S.duelWallCheckEnabled) end
+        if d.duelAutoShootEnabled ~= nil then _S.duelAutoShootEnabled = d.duelAutoShootEnabled; applyToggleRef(uiRefs.duelAutoShootEnabled, _S.duelAutoShootEnabled) end
+        if d.duelRapidEnabled ~= nil then _S.duelRapidEnabled = d.duelRapidEnabled; applyToggleRef(uiRefs.duelRapidEnabled, _S.duelRapidEnabled) end
+        if d.duelFarmMode then _S.duelFarmMode = d.duelFarmMode; applyToggleRef(uiRefs.duelFarmMode, _S.duelFarmMode) end
+        if d.duelFarmStyle then
+            _S.duelFarmStyle = _S.normalizeDuelFarmStyle(d.duelFarmStyle)
+            applyToggleRef(uiRefs.duelFarmStyle, _S.getDuelFarmStyleLabel(_S.duelFarmStyle))
+        end
+        if d.duelAutoFarmEnabled ~= nil then _S.duelAutoFarmEnabled = d.duelAutoFarmEnabled; applyToggleRef(uiRefs.duelAutoFarmEnabled, _S.duelAutoFarmEnabled) end
+    end
+    return true
+end
+
+local function ResetHubConfig()
+    speedEnabled = false; applyToggleRef(uiRefs.speedEnabled, false)
+    speedValue = 16
+    noclipEnabled = false; applyToggleRef(uiRefs.noclipEnabled, false)
+    infinityJumpEnabled = false; applyToggleRef(uiRefs.infinityJumpEnabled, false)
+    fullBrightActive = false; applyToggleRef(uiRefs.fullBrightActive, false)
+    _S.espTracersEnabled = false; _S.espBox2DEnabled = false; _S.espBox3DEnabled = false
+    _S.espNameEnabled = false; _S.espHealthBarEnabled = false; _S.espDistanceEnabled = false
+    _S.duelFovShow = false; applyToggleRef(uiRefs.duelFovShow, false)
+    _S.duelFovRadius = 150
+    _S.duelTargetPart = "Head"
+    _S.duelTargetMode = "Enemy"
+    _S.duelAimbotEnabled = false; applyToggleRef(uiRefs.duelAimbotEnabled, false)
+    _S.duelWallCheckEnabled = false; applyToggleRef(uiRefs.duelWallCheckEnabled, false)
+    _S.duelAutoShootEnabled = false; applyToggleRef(uiRefs.duelAutoShootEnabled, false)
+    _S.duelRapidEnabled = false; applyToggleRef(uiRefs.duelRapidEnabled, false)
+    _S.duelFarmMode = "1v1"; applyToggleRef(uiRefs.duelFarmMode, "1v1")
+    _S.duelFarmStyle = "Normal"; applyToggleRef(uiRefs.duelFarmStyle, tr("แบบปกติ (เนียน ไม่ล็อกทะลุกำแพง)"))
+    _S.duelAutoFarmEnabled = false; applyToggleRef(uiRefs.duelAutoFarmEnabled, false)
+    clearMapAutoFarmSettings()
+    if delfile and isfile and isfile(CONFIG_FILE) then
+        pcall(delfile, CONFIG_FILE)
+    elseif writefile then
+        pcall(writefile, CONFIG_FILE, "{}")
+    end
+end
+
+configTab:Section({ Title = tr("💾 บันทึก & รีเซ็ตการตั้งค่า") })
+configTab:Button({
+    Title = tr("💾 บันทึกการตั้งค่าทั้งหมด (Save Config)"),
+    Callback = function()
+        local ok = SaveHubConfig()
+        pcall(function()
+            WindUI:Notify({
+                Title = "YamiHub",
+                Content = ok and tr("บันทึกการตั้งค่าเรียบร้อยแล้ว!") or tr("ตัวรันไม่รองรับ writefile"),
+                Duration = 3
+            })
+        end)
+    end
+})
+configTab:Button({
+    Title = tr("🔄 รีเซ็ตการตั้งค่าทั้งหมด (Reset All)"),
+    Callback = function()
+        ResetHubConfig()
+        pcall(function()
+            WindUI:Notify({
+                Title = "YamiHub",
+                Content = tr("รีเซ็ตการตั้งค่าทั้งหมดแล้ว!"),
+                Duration = 3
+            })
+        end)
+    end
+})
+
+task.defer(LoadHubConfig)
+
+configTab:Section({ Title = tr("🎲 ย้ายเซิร์ฟเวอร์") })
+configTab:Button({
+    Title = tr("🔀 สุ่มย้ายเซิร์ฟเวอร์"),
+    Callback = function()
+        pcall(function()
+            local servers = {}
+            local req = game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+            local data = HttpService:JSONDecode(req)
+            if data and data.data then
+                for _, s in ipairs(data.data) do
+                    if type(s) == "table" and s.id and s.playing < s.maxPlayers and s.id ~= game.JobId then
+                        table.insert(servers, s.id)
+                    end
+                end
+            end
+            if #servers > 0 then
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[math.random(1, #servers)], LocalPlayer)
+            else
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+            end
+        end)
+    end
+})
+
+local targetJobId = ""
+configTab:Input({
+    Title = tr("Job ID เซิร์ฟเวอร์"),
+    Placeholder = tr("วาง Job ID ที่นี่"),
+    Callback = function(t) targetJobId = t end
+})
+configTab:Button({
+    Title = tr("🚀 ย้ายไปตาม Job ID"),
+    Callback = function()
+        if targetJobId ~= "" then
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJobId, LocalPlayer)
+        end
+    end
+})
+configTab:Button({
+    Title = tr("📋 คัดลอก Job ID ปัจจุบัน"),
+    Callback = function()
+        if setclipboard then setclipboard(game.JobId) end
+    end
+})
+
+--========================================================
+-- ลูปหลักทำงานเบื้องหลัง (ESP, Speed, Noclip, Duel, TSB)
+--========================================================
+local ESPDrawings = {}
+local function CreateESPObjects(player)
+    if ESPDrawings[player] then return end
+    local objs = {
+        Tracer = Drawing.new("Line"),
+        Box2D = Drawing.new("Square"),
+        NameText = Drawing.new("Text"),
+        DistText = Drawing.new("Text"),
+        HealthOutline = Drawing.new("Square"),
+        HealthFill = Drawing.new("Square"),
+        Box3D = {}
+    }
+    objs.Tracer.Thickness = 1.5
+    objs.Box2D.Thickness = 1.5
+    objs.Box2D.Filled = false
+    objs.NameText.Size = 13
+    objs.NameText.Center = true
+    objs.NameText.Outline = true
+    objs.DistText.Size = 12
+    objs.DistText.Center = true
+    objs.DistText.Outline = true
+    objs.HealthOutline.Thickness = 1
+    objs.HealthOutline.Filled = true
+    objs.HealthOutline.Color = Color3.fromRGB(0, 0, 0)
+    objs.HealthFill.Thickness = 1
+    objs.HealthFill.Filled = true
+    for i = 1, 12 do
+        local line = Drawing.new("Line")
+        line.Thickness = 1
+        table.insert(objs.Box3D, line)
+    end
+    ESPDrawings[player] = objs
+end
+
+local function RemoveESPObjects(player)
+    if ESPDrawings[player] then
+        pcall(function()
+            local objs = ESPDrawings[player]
+            objs.Tracer:Remove()
+            objs.Box2D:Remove()
+            objs.NameText:Remove()
+            objs.DistText:Remove()
+            objs.HealthOutline:Remove()
+            objs.HealthFill:Remove()
+            for _, l in ipairs(objs.Box3D) do l:Remove() end
+        end)
+        ESPDrawings[player] = nil
+    end
+end
+Players.PlayerRemoving:Connect(RemoveESPObjects)
+
+task.spawn(function()
+    while true do
+        task.wait(loopSpeedInterval)
+        pcall(function()
+            if loopExecuteActive and customScriptInput ~= "" then
+                local fn = loadstring(customScriptInput)
+                if fn then fn() end
+            end
+        end)
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    pcall(function()
+        if infinityJumpEnabled and LocalPlayer.Character then
+            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end
+    end)
+end)
+
+-- วง FOV + Aimbot + ESP + Speed/Noclip บน RenderStepped
+local duelFovCircle = nil
+pcall(function()
+    duelFovCircle = Drawing.new("Circle")
+    duelFovCircle.Thickness = 1.5
+    duelFovCircle.NumSides = 64
+    duelFovCircle.Color = Color3.fromRGB(0, 255, 170)
+    duelFovCircle.Filled = false
+    duelFovCircle.Visible = false
+end)
+
+local function isSameDuelMatch(p)
+    if LocalPlayer:GetAttribute("InMatch") == true then
+        if p:GetAttribute("InMatch") == false then
+            return false
+        end
+        for _, attrName in ipairs({ "MatchId", "MatchID", "DuelId", "DuelID", "ArenaId", "Arena", "LobbyId" }) do
+            local myVal = LocalPlayer:GetAttribute(attrName)
+            local pVal = p:GetAttribute(attrName)
+            if myVal ~= nil and pVal ~= nil and myVal ~= pVal then
+                return false
+            end
+        end
+        local anchor = _S.duelArenaOrigin
+        if not anchor and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            anchor = LocalPlayer.Character.HumanoidRootPart.Position
+        end
+        if anchor and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            if (p.Character.HumanoidRootPart.Position - anchor).Magnitude > 210 then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function isValidDuelTarget(p)
+    if not p or p == LocalPlayer then return false end
+    if not isSameDuelMatch(p) then return false end
+    if _S.duelTargetMode == "All" then return true end
+    local myTeamAttr = LocalPlayer:GetAttribute("Team")
+    local pTeamAttr = p:GetAttribute("Team")
+    if myTeamAttr ~= nil and pTeamAttr ~= nil and myTeamAttr == pTeamAttr then return false end
+    if LocalPlayer.Team ~= nil and p.Team ~= nil and LocalPlayer.Team == p.Team and LocalPlayer.Team.Name ~= "Neutral" then return false end
+    if p.Character and p.Character:FindFirstChild("TeamHighlight") then return false end
+    return true
+end
+
+local function getChosenPart(char)
+    if not char then return nil end
+    if _S.duelTargetPart == "Feet" then
+        return char:FindFirstChild("LeftFoot") or char:FindFirstChild("RightFoot") or char:FindFirstChild("HumanoidRootPart")
+    elseif _S.duelTargetPart == "Torso" then
+        return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
+    else
+        return char:FindFirstChild("Head")
+    end
+end
+
+local function isPartVisible(targetPart, targetChar)
+    if not Camera or not targetPart then return false end
+    local origin = Camera.CFrame.Position
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = { Camera }
+    if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+    params.FilterDescendantsInstances = ignore
+    local res = workspace:Raycast(origin, targetPart.Position - origin, params)
+    if not res then return true end
+    return targetChar and res.Instance:IsDescendantOf(targetChar)
+end
+
+local function getTargetInFOV()
+    if not Camera then return nil, nil end
+    local vp = Camera.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+    local bestPart, bestPlayer, bestDist = nil, nil, _S.duelFovRadius
+    for _, p in ipairs(Players:GetPlayers()) do
+        if isValidDuelTarget(p) then
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if char and hum and hum.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
+                local part = getChosenPart(char)
+                if part then
+                    local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                    if onScreen and pos.Z > 0 then
+                        local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                        if dist <= bestDist and ((not _S.duelWallCheckEnabled) or isPartVisible(part, char)) then
+                            bestDist = dist
+                            bestPart = part
+                            bestPlayer = p
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPart, bestPlayer
+end
+
+RunService.RenderStepped:Connect(function(dt)
+    pcall(function()
+        Camera = workspace.CurrentCamera
+        if not Camera then return end
+        if speedEnabled and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum.WalkSpeed ~= speedValue then hum.WalkSpeed = speedValue end
+        end
+        if noclipEnabled and LocalPlayer.Character then
+            for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+        end
+        if fullBrightActive then
+            Lighting.Brightness = 3
+            Lighting.ClockTime = 14
+            Lighting.FogEnd = 999999
+            Lighting.GlobalShadows = false
+            Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+        end
+        if duelFovCircle then
+            if selectedMapId == 84305192589317 then
+                local vp = Camera.ViewportSize
+                duelFovCircle.Position = Vector2.new(vp.X / 2, vp.Y / 2)
+                duelFovCircle.Radius = _S.duelFovRadius
+                duelFovCircle.Color = _S.duelFovColor
+                duelFovCircle.Visible = _S.duelFovShow
+            else
+                duelFovCircle.Visible = false
+            end
+        end
+        if selectedMapId == 84305192589317 and _S.duelAimbotEnabled then
+            local targetPart, targetPlayer = getTargetInFOV()
+            if targetPart and targetPlayer and targetPlayer.Character then
+                if (not _S.duelWallCheckEnabled) or isPartVisible(targetPart, targetPlayer.Character) then
+                    local goalCF = CFrame.lookAt(Camera.CFrame.Position, targetPart.Position)
+                    local alpha = 1 - math.exp(-18 * (dt or 0.016))
+                    Camera.CFrame = Camera.CFrame:Lerp(goalCF, alpha)
+                end
+            end
+        elseif selectedMapId == 84305192589317 and _S.duelAutoFarmEnabled then
+            local frameDt = math.clamp(dt or 0.016, 0.001, 0.05)
+            if _S.duelAutoHvHCFrame then
+                local ch = LocalPlayer.Character
+                local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.CFrame = _S.duelAutoHvHCFrame
+                end
+            elseif _S.duelAutoMoveDir then
+                local ch = LocalPlayer.Character
+                local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+                if hm and hm.Health > 0 then
+                    hm:Move(_S.duelAutoMoveDir, false)
+                end
+            end
+            if _S.duelAutoCamTargetPos then
+                if _S.duelAutoCamInstantLock then
+                    _S.duelAutoCamSmoothedPos = _S.duelAutoCamTargetPos
+                    if (_S.duelAutoCamTargetPos - Camera.CFrame.Position).Magnitude > 0.25 then
+                        Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, _S.duelAutoCamTargetPos)
+                    end
+                else
+                    if not _S.duelAutoCamSmoothedPos then
+                        _S.duelAutoCamSmoothedPos = _S.duelAutoCamTargetPos
+                    else
+                        local posAlpha = 1 - math.exp(-(_S.duelAutoCamSmoothSpeed or 14) * 1.4 * frameDt)
+                        _S.duelAutoCamSmoothedPos = _S.duelAutoCamSmoothedPos:Lerp(_S.duelAutoCamTargetPos, math.clamp(posAlpha, 0.08, 0.95))
+                    end
+                    if (_S.duelAutoCamSmoothedPos - Camera.CFrame.Position).Magnitude > 0.25 then
+                        local goalCF = CFrame.lookAt(Camera.CFrame.Position, _S.duelAutoCamSmoothedPos)
+                        local rotAlpha = 1 - math.exp(-(_S.duelAutoCamSmoothSpeed or 14) * frameDt)
+                        Camera.CFrame = Camera.CFrame:Lerp(goalCF, math.clamp(rotAlpha, 0.06, 0.92))
+                    end
+                end
+            end
+        end
+
+        local vpSize = Camera.ViewportSize
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                CreateESPObjects(player)
+                local objs = ESPDrawings[player]
+                local char = player.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if char and hrp and hum and hum.Health > 0 then
+                    local hrpPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+                    if onScreen then
+                        local head = char:FindFirstChild("Head")
+                        local headPos = head and Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0)) or hrpPos
+                        local footPos = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3, 0))
+                        local height = math.abs(headPos.Y - footPos.Y)
+                        local width = height / 2
+
+                        if _S.espTracersEnabled then
+                            local sp = Vector2.new(vpSize.X / 2, vpSize.Y)
+                            if _S.tracerOrigin == "Middle" then sp = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
+                            elseif _S.tracerOrigin == "Top" then sp = Vector2.new(vpSize.X / 2, 0) end
+                            local tp = hrp
+                            if _S.tracerTarget == "Head" and head then tp = head
+                            elseif _S.tracerTarget == "Feet" then tp = char:FindFirstChild("LeftFoot") or hrp end
+                            local tPos, tOn = Camera:WorldToViewportPoint(tp.Position)
+                            if tOn then
+                                objs.Tracer.From = sp
+                                objs.Tracer.To = Vector2.new(tPos.X, tPos.Y)
+                                objs.Tracer.Color = _S.tracerColor
+                                objs.Tracer.Visible = true
+                            else objs.Tracer.Visible = false end
+                        else objs.Tracer.Visible = false end
+
+                        if _S.espBox2DEnabled then
+                            objs.Box2D.Size = Vector2.new(width, height)
+                            objs.Box2D.Position = Vector2.new(hrpPos.X - width / 2, headPos.Y)
+                            objs.Box2D.Color = _S.boxColor
+                            objs.Box2D.Visible = true
+                        else objs.Box2D.Visible = false end
+
+                        if _S.espBox3DEnabled then
+                            local cf = hrp.CFrame
+                            local sz = Vector3.new(2, 3, 2)
+                            local corners = {
+                                Camera:WorldToViewportPoint((cf * CFrame.new(-sz.X, sz.Y, -sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(sz.X, sz.Y, -sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(sz.X, sz.Y, sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(-sz.X, sz.Y, sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(-sz.X, -sz.Y, -sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(sz.X, -sz.Y, -sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(sz.X, -sz.Y, sz.Z)).Position),
+                                Camera:WorldToViewportPoint((cf * CFrame.new(-sz.X, -sz.Y, sz.Z)).Position)
+                            }
+                            local conns = {{1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5},{1,5},{2,6},{3,7},{4,8}}
+                            for idx, conn in ipairs(conns) do
+                                local line = objs.Box3D[idx]
+                                if line then
+                                    line.From = Vector2.new(corners[conn[1]].X, corners[conn[1]].Y)
+                                    line.To = Vector2.new(corners[conn[2]].X, corners[conn[2]].Y)
+                                    line.Color = _S.boxColor
+                                    line.Visible = true
+                                end
+                            end
+                        else
+                            for _, l in ipairs(objs.Box3D) do l.Visible = false end
+                        end
+
+                        if _S.espNameEnabled and head then
+                            local nPos = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
+                            objs.NameText.Position = Vector2.new(nPos.X, nPos.Y)
+                            objs.NameText.Text = tostring(player.Name)
+                            objs.NameText.Color = _S.nameColor
+                            objs.NameText.Visible = true
+                        else objs.NameText.Visible = false end
+
+                        if _S.espDistanceEnabled and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                            local dist = math.floor((LocalPlayer.Character.HumanoidRootPart.Position - hrp.Position).Magnitude)
+                            local fPos = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.5, 0))
+                            objs.DistText.Position = Vector2.new(fPos.X, fPos.Y)
+                            objs.DistText.Text = "[" .. tostring(dist) .. "m]"
+                            objs.DistText.Color = _S.nameColor
+                            objs.DistText.Visible = true
+                        else objs.DistText.Visible = false end
+
+                        if _S.espHealthBarEnabled then
+                            local bW = 4
+                            local bX = (hrpPos.X - width / 2) - 6
+                            local bY = headPos.Y
+                            local hPct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                            objs.HealthOutline.Size = Vector2.new(bW, height)
+                            objs.HealthOutline.Position = Vector2.new(bX, bY)
+                            objs.HealthOutline.Visible = true
+                            objs.HealthFill.Size = Vector2.new(bW - 2, height * hPct)
+                            objs.HealthFill.Position = Vector2.new(bX + 1, bY + (height - (height * hPct)))
+                            objs.HealthFill.Color = Color3.fromHSV(hPct * 0.3, 1, 1)
+                            objs.HealthFill.Visible = true
+                        else
+                            objs.HealthOutline.Visible = false
+                            objs.HealthFill.Visible = false
+                        end
+                    else
+                        objs.Tracer.Visible = false
+                        objs.Box2D.Visible = false
+                        objs.NameText.Visible = false
+                        objs.DistText.Visible = false
+                        objs.HealthOutline.Visible = false
+                        objs.HealthFill.Visible = false
+                        for _, l in ipairs(objs.Box3D) do l.Visible = false end
+                    end
+                else
+                    RemoveESPObjects(player)
+                end
+            end
+        end
+    end)
+end)
+
+
+--========================================================
+
+if autoResumeFarm then
+    task.spawn(function()
+        for _, waitSec in ipairs({ 0.55, 0.9 }) do
+            task.wait(waitSec)
+            if selectedMapId == 84305192589317 then
+                _S.duelAutoFarmEnabled = true
+                applyToggleRef(uiRefs.duelAutoFarmEnabled, true)
+                applyToggleRef(uiRefs.duelFarmMode, _S.duelFarmMode)
+                applyToggleRef(uiRefs.duelFarmStyle, _S.getDuelFarmStyleLabel(_S.duelFarmStyle))
+            elseif selectedMapId == 10449761463 then
+                _S.tsbAutoComboEnabled = true
+                applyToggleRef(uiRefs.tsbAutoComboEnabled, true)
+            elseif selectedMapId == 134649509355224 then
+                _S.huntAutoAnimalEnabled = true
+                _S.huntAutoPointsEnabled = true
+                applyToggleRef(uiRefs.huntAutoAnimalEnabled, true)
+            elseif selectedMapId == 155615604 then
+                _S.prisonAutoKill = true
+                applyToggleRef(uiRefs.prisonAutoKill, true)
+            elseif selectedMapId == 129081220403721 then
+                _S.seedAutoThrowEnabled = true
+                _S.seedAutoTrainEnabled = true
+                _S.seedAutoPerfectMinigame = true
+            elseif selectedMapId == 120219252362013 then
+                _S.foodAutoThrowEnabled = true
+                _S.foodAutoTrainEnabled = true
+                _S.foodAutoPerfectMinigame = true
+            elseif selectedMapId == 13621938427 then
+                _S.ubgAutoFarmEnabled = true
+                applyToggleRef(uiRefs.ubgAutoFarmEnabled, true)
+                local ubgLabel = (_S.ubgPlayStyle == "Aggressive" and tr("ดุเดือด (บุกรัวไม่สนโลก)")) or (_S.ubgPlayStyle == "SafeHitRun" and tr("เล่นเซฟ (พุ่งตีแล้วถอย)")) or tr("สมดุล (อ่านเกมตามสถานการณ์)")
+                applyToggleRef(uiRefs.ubgPlayStyle, ubgLabel)
+            elseif selectedMapId == 93978595733734 then
+                _S.vdAutoFarmEnabled = true
+                _S.vdAutoGenEnabled = true
+                applyToggleRef(uiRefs.vdAutoFarmEnabled, true)
+                applyToggleRef(uiRefs.vdFarmMode, (_S.vdFarmMode == "Fast") and tr("ฟาร์มเงินแบบเร่งด่วน (ทะลุสิ่งกีดขวาง)") or tr("ฟาร์มเงินแบบปกติ (เดินหลบสิ่งกีดขวาง)"))
+            elseif selectedMapId == 75616037906915 then
+                _S.PR.autoFarm = true
+                applyToggleRef(uiRefs.prAutoFarmEnabled, true)
+                applyToggleRef(uiRefs.prWeaponChoice, _S.PR.weapon)
+                applyToggleRef(uiRefs.prAutoTeam, _S.PR.autoTeam)
+            elseif _S.isBloxFruitsMap(selectedMapId) then
+                _S.BF.silentAim = true
+                applyToggleRef(uiRefs.bfSilentAim, true)
+            end
+        end
+    end)
+end
+
+if selectedMapId == 84305192589317 then
+-- ฟังก์ชันทำงานจริงของแท็บ การดวลในห้องปิด (ยิงอัตโนมัติ + ออโต้ฟาร์มเงิน 1v1)
+--========================================================
+local lastSyntheticShoot = 0
+local cachedDuelFireBtn = nil
+local guiServiceRef = game:GetService("GuiService")
+
+local function triggerRealShoot()
+    if os.clock() - lastSyntheticShoot < 0.035 then return end
+    lastSyntheticShoot = os.clock()
+
+    if UserInputService.TouchEnabled then
+        pcall(function()
+            if not (cachedDuelFireBtn and cachedDuelFireBtn.Parent) then
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                cachedDuelFireBtn = pg and (pg:FindFirstChild("FireButton", true) or pg:FindFirstChild("ShootButton", true))
+            end
+            local fireBtn = cachedDuelFireBtn
+            if fireBtn and fireBtn:IsA("GuiObject") and fireBtn.Visible then
+                local pos = fireBtn.AbsolutePosition + fireBtn.AbsoluteSize / 2
+                local inset = guiServiceRef:GetGuiInset()
+                local cx, cy = pos.X + inset.X, pos.Y + inset.Y
+                VirtualInputManager:SendTouchEvent(97, 0, cx, cy)
+                task.delay(0.015, function()
+                    pcall(function() VirtualInputManager:SendTouchEvent(97, 2, cx, cy) end)
+                end)
+                if type(firesignal) == "function" and fireBtn:IsA("GuiButton") then
+                    pcall(firesignal, fireBtn.Activated)
+                end
+            end
+        end)
+    else
+        local vp = Camera and Camera.ViewportSize or Vector2.new(960, 540)
+        local cx, cy = vp.X / 2, vp.Y / 2
+        local sent = pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+            task.delay(0.012, function()
+                pcall(function() VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0) end)
+            end)
+        end)
+        if not sent and type(mouse1click) == "function" then
+            pcall(mouse1click)
+        end
+    end
+end
+
+local function triggerDuelVault()
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+        task.delay(0.03, function()
+            pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game) end)
+        end)
+    end)
+end
+
+local cachedDuelInspectBtn = nil
+local function triggerDuelInspect()
+    if UserInputService.TouchEnabled then
+        pcall(function()
+            if not (cachedDuelInspectBtn and cachedDuelInspectBtn.Parent) then
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                cachedDuelInspectBtn = pg and pg:FindFirstChild("InspectButton", true)
+            end
+            local btn = cachedDuelInspectBtn
+            if btn and btn:IsA("GuiObject") and btn.Visible then
+                local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
+                local inset = guiServiceRef:GetGuiInset()
+                local cx, cy = pos.X + inset.X, pos.Y + inset.Y
+                VirtualInputManager:SendTouchEvent(95, 0, cx, cy)
+                task.delay(0.03, function()
+                    pcall(function() VirtualInputManager:SendTouchEvent(95, 2, cx, cy) end)
+                end)
+                if type(firesignal) == "function" and btn:IsA("GuiButton") then
+                    pcall(firesignal, btn.Activated)
+                end
+            end
+        end)
+    else
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.G, false, game)
+            task.delay(0.03, function()
+                pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.G, false, game) end)
+            end)
+        end)
+    end
+end
+
+local function getDuelMatchScore()
+    local myScore, enemyScore = 0, 0
+    pcall(function()
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local roundUI = hud and hud:FindFirstChild("RoundUI")
+        if roundUI then
+            local yt = roundUI:FindFirstChild("YourTeam")
+            local et = roundUI:FindFirstChild("EnemyTeam")
+            local ys = yt and yt:FindFirstChild("Score")
+            local es = et and et:FindFirstChild("Score")
+            if ys and ys:IsA("TextLabel") then myScore = tonumber(ys.Text) or 0 end
+            if es and es:IsA("TextLabel") then enemyScore = tonumber(es.Text) or 0 end
+            if myScore == 0 and enemyScore == 0 then
+                local rs = roundUI:FindFirstChild("RoundScores")
+                if rs then
+                    local ryt = rs:FindFirstChild("YourTeam")
+                    local ret = rs:FindFirstChild("EnemyTeam")
+                    local ryc = ryt and ryt:FindFirstChild("Score") and ryt.Score:FindFirstChild("Current")
+                    local rec = ret and ret:FindFirstChild("Score") and ret.Score:FindFirstChild("Current")
+                    if ryc and ryc:IsA("TextLabel") then myScore = tonumber(ryc.Text) or 0 end
+                    if rec and rec:IsA("TextLabel") then enemyScore = tonumber(rec.Text) or 0 end
+                end
+            end
+        end
+    end)
+    return myScore, enemyScore
+end
+
+local function triggerDuelSlide()
+    if UserInputService.TouchEnabled then
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            local crouchBtn = pg and pg:FindFirstChild("CrouchButton", true)
+            if crouchBtn and crouchBtn:IsA("GuiObject") and crouchBtn.Visible then
+                local pos = crouchBtn.AbsolutePosition + crouchBtn.AbsoluteSize / 2
+                local inset = game:GetService("GuiService"):GetGuiInset()
+                local cx, cy = pos.X + inset.X, pos.Y + inset.Y
+                VirtualInputManager:SendTouchEvent(98, 0, cx, cy)
+                task.delay(0.03, function()
+                    pcall(function() VirtualInputManager:SendTouchEvent(98, 2, cx, cy) end)
+                end)
+            end
+        end)
+    else
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+            task.delay(0.03, function()
+                pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game) end)
+            end)
+        end)
+    end
+end
+
+local function isCrosshairOnEnemy()
+    if not Camera then return false end
+    local vp = Camera.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+
+    -- 1. เช็ค Raycast ตรงกลางเป้า
+    local ray = Camera:ViewportPointToRay(center.X, center.Y)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = { Camera }
+    if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+    params.FilterDescendantsInstances = ignore
+    local res = workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+    if res and res.Instance then
+        local hitModel = res.Instance:FindFirstAncestorOfClass("Model")
+        local hitPlayer = hitModel and Players:GetPlayerFromCharacter(hitModel)
+        if hitPlayer and isValidDuelTarget(hitPlayer) then
+            local hum = hitModel:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and not hitModel:FindFirstChildOfClass("ForceField") then
+                return true
+            end
+        end
+    end
+
+    -- 2. สำรอง: เป้าหมายอยู่ในระยะเป้ากลางจอ (<= 40 px) และมองเห็นได้
+    local fovPart, fovPlayer = getTargetInFOV()
+    if fovPart and fovPlayer and fovPlayer.Character then
+        local pos, onScreen = Camera:WorldToViewportPoint(fovPart.Position)
+        if onScreen and pos.Z > 0 and (Vector2.new(pos.X, pos.Y) - center).Magnitude <= 40 then
+            if (not _S.duelWallCheckEnabled) or isPartVisible(fovPart, fovPlayer.Character) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- ระบบประเมินภัยคุกคามรอบตัว 360 องศา (สำหรับ 1v1, 2v2, 3v3)
+local function getBestDuelTarget(myHrp, myChar)
+    if not myHrp then return nil, nil, nil, math.huge, false end
+
+    -- เก็บตำแหน่งเพื่อนร่วมทีมที่ยังมีชีวิต เพื่อดูว่าศัตรูกำลังยุ่งอยู่กับเพื่อนหรือกำลังเล็งเรา
+    local aliveTeammates = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and not isValidDuelTarget(p) then
+            local tc = p.Character
+            local th = tc and tc:FindFirstChildOfClass("Humanoid")
+            local thrp = tc and tc:FindFirstChild("HumanoidRootPart")
+            if tc and th and th.Health > 0 and thrp then
+                table.insert(aliveTeammates, thrp.Position)
+            end
+        end
+    end
+
+    local bestPlayer, bestChar, bestPart, bestDist, bestVis = nil, nil, nil, math.huge, false
+    local bestScore = -math.huge
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if isValidDuelTarget(p) then
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if char and hum and hum.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
+                local part = getChosenPart(char)
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                local head = char:FindFirstChild("Head") or part
+                if part and hrp then
+                    local toMe = myHrp.Position - hrp.Position
+                    local d = toMe.Magnitude
+                    local vis = isPartVisible(head, char)
+
+                    -- 1. คะแนนระยะใกล้ (ใกล้ = อันตรายกว่า)
+                    local score = 1000 / math.max(d, 4)
+
+                    -- 2. คะแนนนอกสิ่งกีดขวาง (โผล่ให้ยิงได้จริง)
+                    if vis then
+                        score = score + 260
+                    end
+
+                    -- 3. เช็คว่าศัตรูกำลังหัน/จ้องจะยิงเราหรือไม่
+                    local enemyLook = hrp.CFrame.LookVector
+                    local aimDot = (d > 0.1) and enemyLook:Dot(toMe.Unit) or 0
+                    if aimDot > 0.55 then
+                        score = score + (vis and 450 or 220)
+                    elseif d < 28 then
+                        -- อยู่ใกล้มากหรือดักหลัง
+                        score = score + 180
+                    end
+
+                    -- 4. เช็คใน 2v2 / 3v3: ถ้าศัตรูอยู่ใกล้เพื่อนมากกว่าและไม่ได้หันหาเรา ลดความเร่งด่วนลง
+                    local busyWithTeammate = false
+                    for _, tmPos in ipairs(aliveTeammates) do
+                        local dTm = (tmPos - hrp.Position).Magnitude
+                        if dTm + 8 < d and aimDot < 0.45 then
+                            busyWithTeammate = true
+                            break
+                        end
+                    end
+                    if busyWithTeammate then
+                        score = score - 140
+                    end
+
+                    -- 5. เลือดน้อย (ปิดงานไว)
+                    local hpRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    score = score + (1 - hpRatio) * 90
+
+                    if score > bestScore then
+                        bestScore = score
+                        bestPlayer = p
+                        bestChar = char
+                        bestPart = part
+                        bestDist = d
+                        bestVis = vis
+                    end
+                end
+            end
+        end
+    end
+
+    return bestPlayer, bestChar, bestPart, bestDist, bestVis
+end
+
+-- ลูป Triggerbot (ยิงอัตโนมัติไวเมื่อเป้าเล็งตรงศัตรู)
+task.spawn(function()
+    while true do
+        task.wait(0.05)
+        pcall(function()
+            if selectedMapId == 84305192589317 and _S.duelAutoShootEnabled and isCrosshairOnEnemy() then
+                triggerRealShoot()
+            end
+        end)
+    end
+end)
+
+-- ลูปออโต้ฟาร์มเงิน (ฝ่ายรุก/รับ + กันตกหลุม/น้ำ + ปีนหลุม/ยิงสกัด + เกม 1-3 เล็งแบบคนจริง / แพ้เกิน 3 เอาจริงเต็มกำลัง)
+task.spawn(function()
+    local cachedWaypoints = {}
+    local wpIndex = 2
+    local lastPathCompute = 0
+    local pathComputing = false
+    local lastTargetUser = nil
+    local lastShotTime = 0
+    local lastMoveCall = 0
+    local strafeDir = 1
+    local lastStrafeSwitch = 0
+    local lastJumpTime = 0
+    local lastSlideTime = 0
+    local lastInspectTime = 0
+    local lastObstacleCheck = 0
+    local wasVisible = false
+    local firstSeenTime = 0
+    local stuckCheckPos = nil
+    local stuckCheckTime = 0
+    local lastMyHp = 100
+    local defenseUntil = 0
+    local hasVotedThisRound = false
+    local lastQueueAttempt = 0
+    local fallbackMyScore = 0
+    local fallbackEnemyScore = 0
+    local countedMyDeath = false
+    local countedEnemyDeaths = {}
+    local hvhOrbitAngle = 0
+    local hvhLastWarp = 0
+    local hvhRadius = 15
+    local hvhHeight = 20
+
+    local hvhRoundReady = false
+    local hvhLastTimerSec = 0
+
+    local function isDuelRoundCountdownActive()
+        local active = false
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            local hud = pg and pg:FindFirstChild("HUD")
+            local roundUI = hud and hud:FindFirstChild("RoundUI")
+            local timerLbl = roundUI and roundUI:FindFirstChild("Timer")
+            if timerLbl and timerLbl:IsA("TextLabel") and timerLbl.Visible then
+                local txt = tostring(timerLbl.Text or "")
+                local m, s = txt:match("(%d+):(%d+)")
+                if m and s then
+                    local total = (tonumber(m) or 0) * 60 + (tonumber(s) or 0)
+                    -- ช่วงเริ่มตาก่อนเวลาจริงเดิน: ตัวจับเวลาจะเป็น 00:02 -> 00:01 -> 00:00 แล้วค่อยเด้งไป 01:59 (119s+)
+                    if total >= 30 then
+                        hvhRoundReady = true
+                    elseif total <= 3 and not hvhRoundReady then
+                        active = true
+                    end
+                    hvhLastTimerSec = total
+                end
+            end
+        end)
+        return active
+    end
+
+    local function handleDuelMapVoting()
+        local isOpen = false
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            local votingGui = pg and pg:FindFirstChild("VotingUI")
+            local bg = votingGui and votingGui:FindFirstChild("Background")
+            if not (votingGui and votingGui.Enabled and bg and bg.Visible) then
+                hasVotedThisRound = false
+                return
+            end
+            isOpen = true
+
+            local mapsFrame = bg:FindFirstChild("Maps")
+            local timeLbl = bg:FindFirstChild("TimeLeft")
+            local secs = timeLbl and timeLbl:IsA("TextLabel") and tonumber(tostring(timeLbl.Text):match("%d+")) or 99
+
+            if hasVotedThisRound or secs > 3 or not mapsFrame then
+                return
+            end
+
+            local mapBtns = {}
+            local totalVotes = 0
+            for _, child in ipairs(mapsFrame:GetChildren()) do
+                if child:IsA("GuiButton") and child.Visible then
+                    table.insert(mapBtns, child)
+                    local vc = child:FindFirstChild("VoteCount")
+                    if vc and vc:IsA("TextLabel") then
+                        totalVotes = totalVotes + (tonumber(tostring(vc.Text):match("%d+")) or 0)
+                    end
+                end
+            end
+
+            if #mapBtns > 0 and totalVotes == 0 then
+                hasVotedThisRound = true
+                local pick = mapBtns[math.random(1, #mapBtns)]
+                local mapNameLbl = pick:FindFirstChild("MapName")
+                local mapName = (mapNameLbl and mapNameLbl:IsA("TextLabel") and mapNameLbl.Text) or pick.Name
+
+                pcall(function()
+                    if type(firesignal) == "function" then
+                        firesignal(pick.Activated)
+                    end
+                end)
+                pcall(function()
+                    local pos = pick.AbsolutePosition + pick.AbsoluteSize / 2
+                    local inset = guiServiceRef:GetGuiInset()
+                    local cx, cy = pos.X + inset.X, pos.Y + inset.Y
+                    if UserInputService.TouchEnabled then
+                        VirtualInputManager:SendTouchEvent(96, 0, cx, cy)
+                        task.delay(0.03, function()
+                            pcall(function() VirtualInputManager:SendTouchEvent(96, 2, cx, cy) end)
+                        end)
+                    else
+                        VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+                        task.delay(0.03, function()
+                            pcall(function() VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0) end)
+                        end)
+                    end
+                end)
+                pcall(function()
+                    local events = ReplicatedStorage:FindFirstChild("Events")
+                    local matchFolder = events and events:FindFirstChild("Match")
+                    local castVote = matchFolder and matchFolder:FindFirstChild("CastVote")
+                    if castVote and castVote:IsA("RemoteFunction") then
+                        castVote:InvokeServer(mapName)
+                    end
+                end)
+            end
+        end)
+        return isOpen
+    end
+
+    local function isWaterOrPitHazard(originPos, dir, myChar)
+        local flat = Vector3.new(dir.X, 0, dir.Z)
+        if flat.Magnitude < 0.05 then return false end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { myChar }
+        local probeStart = originPos + flat.Unit * 5.0 + Vector3.new(0, 2.5, 0)
+        local gHit = workspace:Raycast(probeStart, Vector3.new(0, -24, 0), params)
+        if not gHit then
+            return true -- เหว/หลุมลึกไม่มีพื้น
+        end
+        if gHit.Material == Enum.Material.Water then
+            return true
+        end
+        local hName = gHit.Instance and gHit.Instance.Name:lower() or ""
+        if hName:find("water") or hName:find("pit") or hName:find("void") or hName:find("kill") or hName:find("lava") then
+            return true
+        end
+        return false
+    end
+
+    local function findSafeOpenDir(myHrp, myChar, goalPos)
+        local bestDir, bestScore = nil, -9999
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { myChar }
+        local toGoal = Vector3.new(goalPos.X - myHrp.Position.X, 0, goalPos.Z - myHrp.Position.Z)
+        local goalUnit = (toGoal.Magnitude > 0.1) and toGoal.Unit or myHrp.CFrame.LookVector
+        for deg = 0, 315, 45 do
+            local rad = math.rad(deg)
+            local dir = Vector3.new(math.cos(rad), 0, math.sin(rad))
+            if not isWaterOrPitHazard(myHrp.Position, dir, myChar) then
+                local hit = workspace:Raycast(myHrp.Position + Vector3.new(0, 1.5, 0), dir * 20, params)
+                local clearDist = hit and (hit.Position - myHrp.Position).Magnitude or 20
+                if clearDist >= 6 then
+                    local align = dir:Dot(goalUnit)
+                    local score = clearDist + align * 8
+                    if score > bestScore then
+                        bestScore = score
+                        bestDir = dir
+                    end
+                end
+            end
+        end
+        return bestDir and (myHrp.Position + bestDir * 14) or nil
+    end
+
+    local function doDoubleJumpAndVault(myHum)
+        if not myHum or not myHum.Parent then return end
+        triggerDuelVault()
+        myHum.Jump = true
+        task.delay(0.15, function()
+            pcall(function()
+                if myHum and myHum.Parent and myHum.Health > 0 then
+                    myHum:ChangeState(Enum.HumanoidStateType.Jumping)
+                    myHum.Jump = true
+                end
+            end)
+        end)
+    end
+
+    -- เรียนรู้จุดอับ/จุดโดนดักยิง และสลับเส้นทางอ้อม (ทางลับ/ทางข้าง) อัตโนมัติ
+    local dangerCells = {}
+    local flankSidePref = 1
+    local lastFlankFlip = 0
+    local campTimer = 0
+    local lastEnemyPos = nil
+
+    local function cellKey(pos)
+        return tostring(math.floor(pos.X / 12)) .. "," .. tostring(math.floor(pos.Z / 12))
+    end
+
+    local function markDangerCell(pos)
+        dangerCells[cellKey(pos)] = os.clock() + 18
+    end
+
+    local function isDangerCell(pos)
+        local exp = dangerCells[cellKey(pos)]
+        return exp ~= nil and exp > os.clock()
+    end
+
+    -- ตรวจจับมุมข้างหน้า: เช็คว่าก้าว/สไลด์ออกซ้ายหรือขวา 5 studs แล้วเห็นหัวศัตรูทันทีหรือไม่
+    local function detectCornerPeekHead(myHrp, myChar, enemyChar, enemyHead)
+        if not myHrp or not enemyHead then return nil end
+        local toEnemy = Vector3.new(enemyHead.Position.X - myHrp.Position.X, 0, enemyHead.Position.Z - myHrp.Position.Z)
+        if toEnemy.Magnitude > 38 or toEnemy.Magnitude < 2 then return nil end
+        local fwd = toEnemy.Unit
+        local right = Vector3.new(-fwd.Z, 0, fwd.X)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { myChar }
+        for _, sideSign in ipairs({ flankSidePref, -flankSidePref }) do
+            local peekOrigin = myHrp.Position + right * (5.5 * sideSign) + Vector3.new(0, 1.5, 0)
+            local wallCheck = workspace:Raycast(myHrp.Position + Vector3.new(0, 1.5, 0), right * (5.5 * sideSign), params)
+            if not wallCheck then
+                local sight = workspace:Raycast(peekOrigin, enemyHead.Position - peekOrigin, params)
+                if (not sight) or (enemyChar and sight.Instance:IsDescendantOf(enemyChar)) then
+                    return myHrp.Position + right * (7 * sideSign) + fwd * 3, sideSign
+                end
+            end
+        end
+        return nil
+    end
+
+    local function doProSlideJump(myHum)
+        triggerDuelSlide()
+        task.delay(0.18, function()
+            pcall(function()
+                if myHum and myHum.Parent and myHum.Health > 0 then
+                    myHum.Jump = true
+                end
+            end)
+        end)
+    end
+
+    local lastPathGoal = nil
+    local function senseAndNavigateTerrain(myHrp, myHum, myChar, goalPos, now, highReflex)
+        local goalMoved = (not lastPathGoal) or ((goalPos - lastPathGoal).Magnitude > 10)
+        local pathExhausted = (#cachedWaypoints == 0) or (wpIndex > #cachedWaypoints)
+        if (not pathComputing) and (pathExhausted or (goalMoved and (now - lastPathCompute > 0.75)) or (now - lastPathCompute > 1.8)) then
+            lastPathCompute = now
+            lastPathGoal = goalPos
+            pathComputing = true
+            task.spawn(function()
+                local pathObj = PathfindingService:CreatePath({
+                    AgentRadius = 2.0,
+                    AgentHeight = 5,
+                    AgentCanJump = true,
+                    AgentCanClimb = true,
+                    WaypointSpacing = 4.0
+                })
+                local okPath = pcall(function()
+                    pathObj:ComputeAsync(myHrp.Position, goalPos)
+                end)
+                if okPath and pathObj.Status == Enum.PathStatus.Success then
+                    local wps = pathObj:GetWaypoints()
+                    if #wps >= 2 then
+                        cachedWaypoints = wps
+                        wpIndex = 2
+                        pathComputing = false
+                        return
+                    end
+                end
+                cachedWaypoints = {}
+                pathComputing = false
+            end)
+        end
+
+        -- Look-ahead waypoint advance (ตัดโค้งลื่นๆ ไม่หยุดรอจุด)
+        local walkTarget = nil
+        if #cachedWaypoints > 0 and wpIndex <= #cachedWaypoints then
+            while wpIndex < #cachedWaypoints do
+                local wp = cachedWaypoints[wpIndex]
+                local horizDist = (Vector3.new(wp.Position.X, 0, wp.Position.Z) - Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z)).Magnitude
+                if horizDist < 6.5 then
+                    wpIndex = wpIndex + 1
+                    if cachedWaypoints[wpIndex].Action == Enum.PathWaypointAction.Jump and (now - lastJumpTime > 0.45) then
+                        lastJumpTime = now
+                        doDoubleJumpAndVault(myHum)
+                    end
+                else
+                    break
+                end
+            end
+            walkTarget = cachedWaypoints[wpIndex].Position
+        else
+            walkTarget = findSafeOpenDir(myHrp, myChar, goalPos) or goalPos
+        end
+
+        -- กันตกหลุม / น้ำ ก่อนก้าวเดิน
+        local flatMove = Vector3.new(walkTarget.X - myHrp.Position.X, 0, walkTarget.Z - myHrp.Position.Z)
+        if flatMove.Magnitude > 1.0 then
+            local moveDir = flatMove.Unit
+            if isWaterOrPitHazard(myHrp.Position, moveDir, myChar) then
+                local safePt = findSafeOpenDir(myHrp, myChar, goalPos)
+                if safePt then
+                    walkTarget = safePt
+                elseif now - lastJumpTime > 0.6 then
+                    lastJumpTime = now
+                    doDoubleJumpAndVault(myHum)
+                end
+            end
+        end
+
+        -- สแกนสิ่งกีดขวาง/บันได/ขอบปืนขึ้น (Vault + Double Jump)
+        if now - lastObstacleCheck > 0.10 and walkTarget then
+            lastObstacleCheck = now
+            local fm = Vector3.new(walkTarget.X - myHrp.Position.X, 0, walkTarget.Z - myHrp.Position.Z)
+            if fm.Magnitude > 1.0 then
+                local dir = fm.Unit
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { myChar }
+                local waistHit = workspace:Raycast(myHrp.Position + Vector3.new(0, 0.2, 0), dir * 4.8, params)
+                if waistHit and waistHit.Instance and waistHit.Instance.CanCollide then
+                    local headClear = workspace:Raycast(myHrp.Position + Vector3.new(0, 4.4, 0), dir * 5.2, params)
+                    if not headClear then
+                        if now - lastJumpTime > 0.65 then
+                            lastJumpTime = now
+                            doDoubleJumpAndVault(myHum)
+                        end
+                    else
+                        local flankPt = findSafeOpenDir(myHrp, myChar, goalPos)
+                        if flankPt then
+                            walkTarget = flankPt
+                        end
+                    end
+                end
+            end
+        end
+
+        -- แก้ติดมุม/ติดหลุม
+        if now - stuckCheckTime > 0.60 then
+            if stuckCheckPos and (myHrp.Position - stuckCheckPos).Magnitude < 2.2 then
+                if now - lastJumpTime > 0.50 then
+                    lastJumpTime = now
+                    doDoubleJumpAndVault(myHum)
+                end
+                cachedWaypoints = {}
+                local safePt = findSafeOpenDir(myHrp, myChar, goalPos)
+                if safePt then
+                    walkTarget = safePt
+                end
+            end
+            stuckCheckPos = myHrp.Position
+            stuckCheckTime = now
+        end
+
+        -- อัปเดตทิศทางเดิน 60fps ต่อเนื่อง (ไม่มีการเดินๆ หยุดๆ!)
+        local finalFlat = Vector3.new(walkTarget.X - myHrp.Position.X, 0, walkTarget.Z - myHrp.Position.Z)
+        _S.duelAutoMoveDir = (finalFlat.Magnitude > 0.5) and finalFlat.Unit or myHrp.CFrame.LookVector
+
+        return walkTarget
+    end
+
+    while true do
+        task.wait(0.02)
+        if selectedMapId == 84305192589317 and _S.duelAutoFarmEnabled then
+            pcall(function()
+                local myChar = LocalPlayer.Character
+                local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+                local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+                local inMatchCheck = LocalPlayer:GetAttribute("InMatch") == true
+                if inMatchCheck and myHum and myHum.Health <= 0 and not countedMyDeath then
+                    countedMyDeath = true
+                    fallbackEnemyScore = fallbackEnemyScore + 1
+                elseif myHum and myHum.Health > 0 then
+                    countedMyDeath = false
+                end
+
+                if not myHrp or not myHum or myHum.Health <= 0 then
+                    cachedWaypoints = {}
+                    wasVisible = false
+                    firstSeenTime = 0
+                    _S.duelAutoCamTargetPos = nil
+                    _S.duelAutoCamSmoothedPos = nil
+                    _S.duelAutoCamInstantLock = false
+                    _S.duelAutoMoveDir = nil
+                    _S.duelAutoHvHCFrame = nil
+                    _S.duelArenaOrigin = nil
+                    hvhRoundReady = false
+                    lastMyHp = 100
+                    defenseUntil = 0
+                    task.wait(0.2)
+                    return
+                end
+
+                local inMatch = LocalPlayer:GetAttribute("InMatch") == true
+                local inQueue = LocalPlayer:GetAttribute("InQueue") == true
+                local matchmaking = LocalPlayer:GetAttribute("Matchmaking") == true
+                local teleporting = LocalPlayer:GetAttribute("Teleporting") == true
+
+                local votingOpen = handleDuelMapVoting()
+
+                if not inMatch then
+                    cachedWaypoints = {}
+                    wasVisible = false
+                    firstSeenTime = 0
+                    _S.duelAutoCamTargetPos = nil
+                    _S.duelAutoCamSmoothedPos = nil
+                    _S.duelAutoCamInstantLock = false
+                    _S.duelAutoMoveDir = nil
+                    _S.duelAutoHvHCFrame = nil
+                    _S.duelArenaOrigin = nil
+                    hvhRoundReady = false
+                    lastMyHp = myHum.MaxHealth or 100
+                    defenseUntil = 0
+                    fallbackMyScore = 0
+                    fallbackEnemyScore = 0
+                    countedMyDeath = false
+                    countedEnemyDeaths = {}
+                    dangerCells = {}
+                    campTimer = 0
+                    lastEnemyPos = nil
+
+                    local inLobby = (workspace:FindFirstChild("Lobby") ~= nil)
+                    local nowQ = os.clock()
+                    if inLobby and (not votingOpen) and (not inQueue) and (not matchmaking) and (not teleporting) and (nowQ - lastQueueAttempt >= 3.5) then
+                        lastQueueAttempt = nowQ
+                        pcall(function()
+                            local events = ReplicatedStorage:FindFirstChild("Events")
+                            local matchFolder = events and events:FindFirstChild("Match")
+                            local reqMatchmaking = matchFolder and matchFolder:FindFirstChild("RequestMatchmaking")
+                            if reqMatchmaking then
+                                reqMatchmaking:InvokeServer(_S.duelFarmMode, false)
+                            end
+                        end)
+                        task.wait(0.8)
+                    else
+                        task.wait(0.35)
+                    end
+                    return
+                end
+
+                if not _S.duelArenaOrigin then
+                    _S.duelArenaOrigin = myHrp.Position
+                end
+                local now = os.clock()
+                if myHum.Health < lastMyHp - 12 then
+                    defenseUntil = now + 1.6
+                    markDangerCell(myHrp.Position)
+                    if now - lastFlankFlip > 2.5 then
+                        flankSidePref = -flankSidePref
+                        lastFlankFlip = now
+                    end
+                end
+                lastMyHp = myHum.Health
+
+                local enemy, enemyChar, enemyPart, dist, visible = getBestDuelTarget(myHrp, myChar)
+                if not enemy or not enemyChar or not enemyPart then
+                    cachedWaypoints = {}
+                    wasVisible = false
+                    firstSeenTime = 0
+                    _S.duelAutoCamTargetPos = nil
+                    _S.duelAutoMoveDir = nil
+                    _S.duelAutoHvHCFrame = nil
+                    task.wait(0.15)
+                    return
+                end
+
+                if enemy ~= lastTargetUser then
+                    lastTargetUser = enemy
+                    cachedWaypoints = {}
+                    wasVisible = false
+                    firstSeenTime = 0
+                end
+
+                -- ระบบสำรองเช็คคนตายในรอบกรณีอ่านป้ายคะแนนบนจอไม่ได้
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if isValidDuelTarget(p) then
+                        local ch = p.Character
+                        local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+                        if hm then
+                            if hm.Health <= 0 and not countedEnemyDeaths[p] then
+                                countedEnemyDeaths[p] = true
+                                fallbackMyScore = fallbackMyScore + 1
+                            elseif hm.Health > 0 and countedEnemyDeaths[p] then
+                                countedEnemyDeaths[p] = nil
+                            end
+                        end
+                    end
+                end
+
+                local hudMy, hudEnemy = getDuelMatchScore()
+                local myScore = math.max(hudMy, fallbackMyScore)
+                local enemyScore = math.max(hudEnemy, fallbackEnemyScore)
+                local isFastMode = (_S.duelFarmStyle == "Fast")
+                -- ถ้าฝั่งเราหรือฝั่งศัตรูชนะถึง 3 ตาแล้ว (เหลือ 3 ตาสุดท้าย) -> เปิดโหมดเอาจริง 100%!
+                local isClutchProMode = (myScore >= 3) or (enemyScore >= 3)
+                local highReflex = isFastMode or isClutchProMode
+                local isEarlyHuman = (not highReflex)
+
+                local inPit = (enemyPart.Position.Y - myHrp.Position.Y) > 6.5
+
+                local enemyHum = enemyChar:FindFirstChildOfClass("Humanoid")
+                local myHpRatio = myHum.Health / math.max(myHum.MaxHealth, 1)
+                local enemyHpRatio = enemyHum and (enemyHum.Health / math.max(enemyHum.MaxHealth, 1)) or 1
+                local isDefensive = (myHpRatio < 0.48 or now < defenseUntil) and (enemyHpRatio >= 0.35) and (not isClutchProMode)
+
+                local headTarget = enemyChar:FindFirstChild("Head") or enemyPart
+
+                -- ตัวเลือกที่ 3: โปรชนโปร (วัดขนาดห้องอัตโนมัติ: ห้องเล็กจะบิน/วาร์ปใกล้เข้ามา + กันออกนอกกำแพง/เพดาน 100%!)
+                if _S.duelFarmStyle == "HvH" then
+                    _S.duelAutoMoveDir = nil
+                    local enemyHrp = enemyChar:FindFirstChild("HumanoidRootPart") or enemyPart
+                    local roomParams = RaycastParams.new()
+                    roomParams.FilterType = Enum.RaycastFilterType.Exclude
+                    roomParams.FilterDescendantsInstances = { myChar, enemyChar }
+
+                    if now - hvhLastWarp >= 0.11 then
+                        hvhLastWarp = now
+                        -- วัดความกว้างและความสูงของห้องรอบตัวศัตรู (ถ้าเป็นห้องเล็กให้บิน/วาร์ปใกล้เข้ามา)
+                        local minWall = 24
+                        for _, dir4 in ipairs({
+                            Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
+                            Vector3.new(0, 0, 1), Vector3.new(0, 0, -1)
+                        }) do
+                            local wHit = workspace:Raycast(enemyHrp.Position + Vector3.new(0, 2.5, 0), dir4 * 24, roomParams)
+                            if wHit then
+                                local d = (wHit.Position - enemyHrp.Position).Magnitude
+                                if d < minWall then minWall = d end
+                            end
+                        end
+                        local ceilHit = workspace:Raycast(enemyHrp.Position + Vector3.new(0, 2, 0), Vector3.new(0, 32, 0), roomParams)
+                        local maxSafeH = ceilHit and math.max(5.5, (ceilHit.Position.Y - enemyHrp.Position.Y) - 3.2) or 25
+
+                        if minWall < 14 then
+                            -- ห้องเล็กพื้นที่น้อย: บินและวาร์ปเข้ามาใกล้กว่าเดิมให้อยู่ในห้องและยิงได้ชัวร์
+                            hvhRadius = math.random(5, math.max(6, math.floor(minWall - 2)))
+                            hvhHeight = math.min(math.random(6, 13), maxSafeH)
+                        else
+                            hvhRadius = math.random(10, 17)
+                            hvhHeight = math.min(math.random(14, 24), maxSafeH)
+                        end
+                        hvhOrbitAngle = (hvhOrbitAngle + math.rad(math.random(75, 145))) % (math.pi * 2)
+                    end
+
+                    -- หามุมที่อยู่ในห้องและมีเส้นสายตายิงหัวศัตรูได้จริง (ไม่ทะลุกำแพง/นอกแมพ)
+                    local chosenPos = nil
+                    for step = 0, 7 do
+                        local tryAngle = hvhOrbitAngle + math.rad(step * 45)
+                        local offset = Vector3.new(math.cos(tryAngle) * hvhRadius, hvhHeight, math.sin(tryAngle) * hvhRadius)
+                        local candPos = enemyHrp.Position + offset
+                        local rayFromHead = candPos - headTarget.Position
+                        local wallCheck = workspace:Raycast(headTarget.Position, rayFromHead, roomParams)
+                        if not wallCheck then
+                            chosenPos = candPos
+                            hvhOrbitAngle = tryAngle
+                            break
+                        else
+                            -- ถ้าชนกำแพงระหว่างทาง ให้ดึงเข้ามาข้างในห้องก่อนถึงกำแพง 3 studs
+                            local safeDist = (wallCheck.Position - headTarget.Position).Magnitude - 3.0
+                            if safeDist >= 5.5 then
+                                chosenPos = headTarget.Position + rayFromHead.Unit * safeDist
+                                hvhOrbitAngle = tryAngle
+                                break
+                            end
+                        end
+                    end
+                    if not chosenPos then
+                        chosenPos = headTarget.Position + Vector3.new(0, math.min(hvhHeight, 8), 0)
+                    end
+                    _S.duelAutoHvHCFrame = CFrame.lookAt(chosenPos, headTarget.Position)
+
+                    _S.duelAutoCamTargetPos = headTarget.Position
+                    _S.duelAutoCamInstantLock = true
+
+                    local countdown = isDuelRoundCountdownActive()
+                    local hasFF = (enemyChar:FindFirstChildOfClass("ForceField") ~= nil) or (myChar:FindFirstChildOfClass("ForceField") ~= nil)
+                    -- ไม่กดยิงรัวทิ้งขว้าง! รอให้นับถอยหลังเริ่มตาหมดลง + ไม่มี ForceField + มองเห็นหัวศัตรูจริง แล้วค่อยกดยิงจังหวะคมๆ
+                    if (not countdown) and (not hasFF) and visible and (now - lastShotTime >= 0.16) then
+                        lastShotTime = now
+                        triggerRealShoot()
+                    end
+                    return
+                else
+                    _S.duelAutoHvHCFrame = nil
+                end
+
+                -- ตรวจจับว่าศัตรูกำลังแคมป์/ดักมุมอยู่หรือไม่
+                if lastEnemyPos and (enemyPart.Position - lastEnemyPos).Magnitude < 1.5 and not visible then
+                    campTimer = campTimer + 0.02
+                else
+                    campTimer = 0
+                end
+                lastEnemyPos = enemyPart.Position
+
+                if visible then
+                    if not wasVisible then
+                        firstSeenTime = now
+                        if now - lastSlideTime > 0.75 then
+                            lastSlideTime = now
+                            task.spawn(triggerDuelSlide)
+                        end
+                    end
+                    wasVisible = true
+                    cachedWaypoints = {}
+
+                    -- เล็งหัว (Headshot) เสมอ!
+                    _S.duelAutoCamTargetPos = headTarget.Position
+                    _S.duelAutoCamInstantLock = highReflex
+                    _S.duelAutoCamSmoothSpeed = highReflex and 60 or 17
+
+                    if now - lastStrafeSwitch > (highReflex and (0.45 + math.random() * 0.25) or (0.60 + math.random() * 0.40)) then
+                        strafeDir = -strafeDir
+                        lastStrafeSwitch = now
+                    end
+
+                    -- สเตรฟต่อเนื่อง 60fps (ไม่หยุดระหว่างก้าว!)
+                    local rightVec = Camera and Camera.CFrame.RightVector or myHrp.CFrame.RightVector
+                    local toEnemyFlat = Vector3.new(enemyPart.Position.X - myHrp.Position.X, 0, enemyPart.Position.Z - myHrp.Position.Z)
+                    local fwdUnit = (toEnemyFlat.Magnitude > 0.1) and toEnemyFlat.Unit or myHrp.CFrame.LookVector
+                    local desiredDir
+                    if inPit then
+                        desiredDir = rightVec * strafeDir
+                    elseif isDefensive then
+                        desiredDir = (-fwdUnit * 0.7 + rightVec * (0.8 * strafeDir))
+                    else
+                        if dist > (highReflex and 18 or 24) then
+                            desiredDir = (fwdUnit * 0.85 + rightVec * (0.45 * strafeDir))
+                        elseif dist < 10 then
+                            desiredDir = (-fwdUnit * 0.65 + rightVec * (0.8 * strafeDir))
+                        else
+                            desiredDir = (fwdUnit * 0.2 + rightVec * (0.95 * strafeDir))
+                        end
+                    end
+                    desiredDir = Vector3.new(desiredDir.X, 0, desiredDir.Z)
+                    if desiredDir.Magnitude > 0.05 then
+                        desiredDir = desiredDir.Unit
+                        if isWaterOrPitHazard(myHrp.Position, desiredDir, myChar) then
+                            strafeDir = -strafeDir
+                            desiredDir = Vector3.new(rightVec.X * strafeDir, 0, rightVec.Z * strafeDir).Unit
+                        end
+                        _S.duelAutoMoveDir = desiredDir
+                    end
+
+                    if now - lastJumpTime > (highReflex and 0.90 or 1.20) then
+                        lastJumpTime = now
+                        myHum.Jump = true
+                    end
+
+                    if now - lastSlideTime > (highReflex and 1.05 or 1.55) and myHrp.AssemblyLinearVelocity.Magnitude > 4 then
+                        lastSlideTime = now
+                        task.spawn(triggerDuelSlide)
+                    end
+
+                    local aimSettleDelay = isEarlyHuman and 0.14 or 0
+                    local shotCooldown = highReflex and 0.04 or 0.08
+                    if (now - firstSeenTime >= aimSettleDelay) and (now - lastShotTime >= shotCooldown) then
+                        local readyToFire = highReflex
+                        if not readyToFire and Camera then
+                            local toTarget = (headTarget.Position - Camera.CFrame.Position)
+                            if toTarget.Magnitude > 0.1 then
+                                local reqDot = isEarlyHuman and 0.93 or 0.85
+                                readyToFire = Camera.CFrame.LookVector:Dot(toTarget.Unit) > reqDot
+                            end
+                        end
+                        if readyToFire then
+                            lastShotTime = now
+                            triggerRealShoot()
+                        end
+                    end
+                else
+                    wasVisible = false
+                    firstSeenTime = 0
+                    _S.duelAutoCamInstantLock = false
+
+                    -- เช็คมุมข้างหน้า: ถ้าสไลด์ออกมุมแล้วเห็นหัวศัตรูทันที -> เดิน+สไลด์ออกมุมตรงๆ พร้อมพรีเอมหัว!
+                    local peekSpot = detectCornerPeekHead(myHrp, myChar, enemyChar, headTarget)
+                    local walkTarget = nil
+                    if peekSpot then
+                        local peekDir = Vector3.new(peekSpot.X - myHrp.Position.X, 0, peekSpot.Z - myHrp.Position.Z)
+                        if peekDir.Magnitude > 0.5 and not isWaterOrPitHazard(myHrp.Position, peekDir.Unit, myChar) then
+                            _S.duelAutoMoveDir = peekDir.Unit
+                            walkTarget = peekSpot
+                            if now - lastSlideTime > 0.9 then
+                                lastSlideTime = now
+                                task.spawn(triggerDuelSlide)
+                            end
+                            _S.duelAutoCamTargetPos = headTarget.Position
+                            _S.duelAutoCamSmoothSpeed = highReflex and 42 or 22
+                        end
+                    end
+
+                    if not walkTarget then
+                        local navGoal = enemyPart.Position
+                        walkTarget = senseAndNavigateTerrain(myHrp, myHum, myChar, navGoal, now, highReflex)
+
+                        if Camera and walkTarget then
+                            local flatDir = Vector3.new(walkTarget.X - myHrp.Position.X, 0, walkTarget.Z - myHrp.Position.Z)
+                            if flatDir.Magnitude > 1.2 then
+                                local fwd = flatDir.Unit
+                                local side = Vector3.new(-fwd.Z, 0, fwd.X)
+                                local sweep = math.sin(now * 2.0) * 2.8
+                                local lookPos = Camera.CFrame.Position + fwd * 26 + side * sweep
+                                _S.duelAutoCamTargetPos = Vector3.new(lookPos.X, Camera.CFrame.Position.Y, lookPos.Z)
+                                _S.duelAutoCamSmoothSpeed = highReflex and 16 or 12
+                            end
+                        end
+                    end
+
+                    -- สไลด์กระโดดเพิ่มความเร็ว (Slide-Jump) + กด Inspect สกินปืนตอนเดินหาศัตรู
+                    if (inPit or dist < 26) and (now - lastSlideTime > (highReflex and 1.25 or 1.75)) and myHrp.AssemblyLinearVelocity.Magnitude > 6 then
+                        lastSlideTime = now
+                        task.spawn(function() doProSlideJump(myHum) end)
+                    elseif (not isDefensive) and (dist > 26) and (now - lastInspectTime > 6.5) and myHrp.AssemblyLinearVelocity.Magnitude > 5 then
+                        lastInspectTime = now
+                        task.spawn(triggerDuelInspect)
+                    end
+                end
+            end)
+        else
+            _S.duelAutoCamTargetPos = nil
+            _S.duelAutoCamSmoothedPos = nil
+            _S.duelAutoCamInstantLock = false
+            _S.duelAutoMoveDir = nil
+            _S.duelAutoHvHCFrame = nil
+            _S.duelArenaOrigin = nil
+            task.wait(0.15)
+        end
+    end
+end)
+
+
+
+--========================================================
+end -- end map 84305192589317
+
+end -- end LaunchYamiHub
+
+local function ShowWelcomeUI()
+    local uiParent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
+    if uiParent:FindFirstChild("YamiHubWelcomeGui") then
+        uiParent.YamiHubWelcomeGui:Destroy()
+    end
+
+    local wGui = Instance.new("ScreenGui")
+    wGui.Name = "YamiHubWelcomeGui"
+    wGui.ResetOnSpawn = false
+    wGui.IgnoreGuiInset = true
+    wGui.Parent = uiParent
+
+    local vs = wGui.AbsoluteSize
+    local ww = math.clamp(math.floor(vs.X * 0.48), 360, 460)
+    local wh = math.clamp(math.floor(vs.Y * 0.36), 210, 250)
+
+    local wFrame = Instance.new("Frame")
+    wFrame.Size = UDim2.fromOffset(ww, wh)
+    wFrame.Position = UDim2.fromOffset((vs.X - ww) / 2, (vs.Y - wh) / 2)
+    wFrame.BackgroundColor3 = Color3.fromRGB(16, 16, 24)
+    wFrame.BorderSizePixel = 0
+    wFrame.Active = true
+    wFrame.Draggable = true
+    wFrame.ClipsDescendants = true
+    wFrame.Parent = wGui
+    Instance.new("UICorner", wFrame).CornerRadius = UDim.new(0, 14)
+
+    local wStroke = Instance.new("UIStroke", wFrame)
+    wStroke.Color = Color3.fromRGB(65, 130, 255)
+    wStroke.Thickness = 1.5
+
+    local wBg = Instance.new("ImageLabel")
+    wBg.Size = UDim2.fromScale(1, 1)
+    wBg.BackgroundTransparency = 1
+    wBg.ScaleType = Enum.ScaleType.Crop
+    wBg.Image = bgImageContent
+    wBg.ImageTransparency = 0.68
+    wBg.ZIndex = 1
+    wBg.Parent = wFrame
+    Instance.new("UICorner", wBg).CornerRadius = UDim.new(0, 14)
+
+    local wDark = Instance.new("Frame")
+    wDark.Size = UDim2.fromScale(1, 1)
+    wDark.BackgroundColor3 = Color3.fromRGB(10, 10, 16)
+    wDark.BackgroundTransparency = 0.25
+    wDark.BorderSizePixel = 0
+    wDark.ZIndex = 2
+    wDark.Parent = wFrame
+    Instance.new("UICorner", wDark).CornerRadius = UDim.new(0, 14)
+
+    local wTop = Instance.new("Frame")
+    wTop.Size = UDim2.new(1, 0, 0, 38)
+    wTop.BackgroundColor3 = Color3.fromRGB(12, 12, 20)
+    wTop.BackgroundTransparency = 0.35
+    wTop.BorderSizePixel = 0
+    wTop.ZIndex = 4
+    wTop.Parent = wFrame
+    Instance.new("UICorner", wTop).CornerRadius = UDim.new(0, 14)
+
+    local wTitle = Instance.new("TextLabel")
+    wTitle.Size = UDim2.new(1, -50, 1, 0)
+    wTitle.Position = UDim2.fromOffset(16, 0)
+    wTitle.BackgroundTransparency = 1
+    wTitle.Font = Enum.Font.GothamBold
+    wTitle.TextSize = 14
+    wTitle.TextXAlignment = Enum.TextXAlignment.Left
+    wTitle.TextColor3 = Color3.fromRGB(235, 240, 255)
+    wTitle.Text = "YamiHub"
+    wTitle.ZIndex = 5
+    wTitle.Parent = wTop
+
+    local wClose = Instance.new("TextButton")
+    wClose.Size = UDim2.fromOffset(24, 24)
+    wClose.Position = UDim2.new(1, -32, 0, 7)
+    wClose.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+    wClose.BackgroundTransparency = 0.15
+    wClose.Text = "X"
+    wClose.TextColor3 = Color3.new(1, 1, 1)
+    wClose.Font = Enum.Font.GothamBold
+    wClose.TextSize = 12
+    wClose.ZIndex = 6
+    wClose.Parent = wTop
+    Instance.new("UICorner", wClose).CornerRadius = UDim.new(0, 6)
+
+    local welcomeMsg = Instance.new("TextLabel")
+    welcomeMsg.Size = UDim2.new(1, -32, 0, 38)
+    welcomeMsg.Position = UDim2.new(0, 16, 0, 56)
+    welcomeMsg.BackgroundTransparency = 1
+    welcomeMsg.Font = Enum.Font.GothamBold
+    welcomeMsg.TextSize = 20
+    welcomeMsg.TextColor3 = Color3.fromRGB(255, 255, 255)
+    welcomeMsg.Text = tr("ยินดีต้อนรับเข้าสู่ YamiHub")
+    welcomeMsg.TextWrapped = true
+    welcomeMsg.ZIndex = 5
+    welcomeMsg.Parent = wFrame
+
+    local subMsg = Instance.new("TextLabel")
+    subMsg.Size = UDim2.new(1, -32, 0, 22)
+    subMsg.Position = UDim2.new(0, 16, 0, 96)
+    subMsg.BackgroundTransparency = 1
+    subMsg.Font = Enum.Font.Gotham
+    subMsg.TextSize = 12
+    subMsg.TextColor3 = Color3.fromRGB(150, 195, 255)
+    subMsg.Text = tr("กำลังเตรียมระบบเลือกแมพให้คุณ...")
+    subMsg.ZIndex = 5
+    subMsg.Parent = wFrame
+
+    local barBg = Instance.new("Frame")
+    barBg.Size = UDim2.new(1, -64, 0, 6)
+    barBg.Position = UDim2.new(0, 32, 0, 132)
+    barBg.BackgroundColor3 = Color3.fromRGB(32, 34, 50)
+    barBg.BorderSizePixel = 0
+    barBg.ZIndex = 5
+    barBg.Parent = wFrame
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+    local barFill = Instance.new("Frame")
+    barFill.Size = UDim2.new(0, 0, 1, 0)
+    barFill.BackgroundColor3 = Color3.fromRGB(51, 130, 255)
+    barFill.BorderSizePixel = 0
+    barFill.ZIndex = 6
+    barFill.Parent = barBg
+    Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+    local enterBtn = Instance.new("TextButton")
+    enterBtn.Size = UDim2.fromOffset(170, 36)
+    enterBtn.Position = UDim2.new(0.5, -85, 1, -54)
+    enterBtn.BackgroundColor3 = Color3.fromRGB(51, 95, 255)
+    enterBtn.Text = tr("▶  เข้าสู่หน้าเลือกแมพ")
+    enterBtn.TextColor3 = Color3.new(1, 1, 1)
+    enterBtn.Font = Enum.Font.GothamBold
+    enterBtn.TextSize = 13
+    enterBtn.AutoButtonColor = false
+    enterBtn.ZIndex = 6
+    enterBtn.Parent = wFrame
+    Instance.new("UICorner", enterBtn).CornerRadius = UDim.new(0, 8)
+
+    local proceeded = false
+    local function goNext()
+        if proceeded then return end
+        proceeded = true
+        if wGui and wGui.Parent then
+            wGui:Destroy()
+        end
+        LaunchYamiHub(84305192589317)
+    end
+
+    wClose.MouseButton1Click:Connect(function()
+        proceeded = true
+        if wGui and wGui.Parent then
+            wGui:Destroy()
+        end
+    end)
+
+    enterBtn.MouseButton1Click:Connect(goNext)
+
+    TweenService:Create(barFill, TweenInfo.new(2.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.new(1, 0, 1, 0)
+    }):Play()
+
+    task.delay(2.35, goNext)
+end
+
+
+local function ShowLanguageUI()
+    local uiParent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
+    if uiParent:FindFirstChild("YamiHubLangGui") then
+        uiParent.YamiHubLangGui:Destroy()
+    end
+
+    local gGui = Instance.new("ScreenGui")
+    gGui.Name = "YamiHubLangGui"
+    gGui.ResetOnSpawn = false
+    gGui.IgnoreGuiInset = true
+    gGui.Parent = uiParent
+
+    local vs = gGui.AbsoluteSize
+    local gw = math.clamp(math.floor(vs.X * 0.48), 350, 440)
+    local gh = math.clamp(math.floor(vs.Y * 0.62), 340, 405)
+
+    local gFrame = Instance.new("Frame")
+    gFrame.Size = UDim2.fromOffset(gw, gh)
+    gFrame.Position = UDim2.fromOffset((vs.X - gw) / 2, (vs.Y - gh) / 2)
+    gFrame.BackgroundColor3 = Color3.fromRGB(16, 16, 24)
+    gFrame.BorderSizePixel = 0
+    gFrame.Active = true
+    gFrame.Draggable = true
+    gFrame.ClipsDescendants = true
+    gFrame.Parent = gGui
+    Instance.new("UICorner", gFrame).CornerRadius = UDim.new(0, 16)
+
+    local gStroke = Instance.new("UIStroke", gFrame)
+    gStroke.Color = Color3.fromRGB(65, 130, 255)
+    gStroke.Thickness = 1.5
+
+    local gBg = Instance.new("ImageLabel")
+    gBg.Size = UDim2.fromScale(1, 1)
+    gBg.BackgroundTransparency = 1
+    gBg.ScaleType = Enum.ScaleType.Crop
+    gBg.Image = bgImageContent
+    gBg.ImageTransparency = 0.68
+    gBg.ZIndex = 1
+    gBg.Parent = gFrame
+    Instance.new("UICorner", gBg).CornerRadius = UDim.new(0, 16)
+
+    local gDark = Instance.new("Frame")
+    gDark.Size = UDim2.fromScale(1, 1)
+    gDark.BackgroundColor3 = Color3.fromRGB(10, 10, 16)
+    gDark.BackgroundTransparency = 0.25
+    gDark.BorderSizePixel = 0
+    gDark.ZIndex = 2
+    gDark.Parent = gFrame
+    Instance.new("UICorner", gDark).CornerRadius = UDim.new(0, 16)
+
+    local gTop = Instance.new("Frame")
+    gTop.Size = UDim2.new(1, 0, 0, 38)
+    gTop.BackgroundColor3 = Color3.fromRGB(12, 12, 20)
+    gTop.BackgroundTransparency = 0.35
+    gTop.BorderSizePixel = 0
+    gTop.ZIndex = 4
+    gTop.Parent = gFrame
+    Instance.new("UICorner", gTop).CornerRadius = UDim.new(0, 16)
+
+    local gTitle = Instance.new("TextLabel")
+    gTitle.Size = UDim2.new(1, -50, 1, 0)
+    gTitle.Position = UDim2.fromOffset(16, 0)
+    gTitle.BackgroundTransparency = 1
+    gTitle.Font = Enum.Font.GothamBold
+    gTitle.TextSize = 14
+    gTitle.TextXAlignment = Enum.TextXAlignment.Left
+    gTitle.TextColor3 = Color3.fromRGB(235, 240, 255)
+    gTitle.Text = "YamiHub"
+    gTitle.ZIndex = 5
+    gTitle.Parent = gTop
+
+    local gClose = Instance.new("TextButton")
+    gClose.Size = UDim2.fromOffset(24, 24)
+    gClose.Position = UDim2.new(1, -32, 0, 7)
+    gClose.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+    gClose.BackgroundTransparency = 0.15
+    gClose.Text = "X"
+    gClose.TextColor3 = Color3.new(1, 1, 1)
+    gClose.Font = Enum.Font.GothamBold
+    gClose.TextSize = 12
+    gClose.ZIndex = 6
+    gClose.Parent = gTop
+    Instance.new("UICorner", gClose).CornerRadius = UDim.new(0, 8)
+    gClose.MouseButton1Click:Connect(function() gGui:Destroy() end)
+
+    local promptLbl = Instance.new("TextLabel")
+    promptLbl.Size = UDim2.new(1, -24, 0, 24)
+    promptLbl.Position = UDim2.new(0, 12, 0, 44)
+    promptLbl.BackgroundTransparency = 1
+    promptLbl.Font = Enum.Font.GothamBold
+    promptLbl.TextSize = 13
+    promptLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    promptLbl.Text = "เลือกภาษา  •  Select Language  •  Chọn ngôn ngữ"
+    promptLbl.ZIndex = 5
+    promptLbl.Parent = gFrame
+
+    local btnRow = Instance.new("Frame")
+    btnRow.Size = UDim2.new(1, -32, 0, 108)
+    btnRow.Position = UDim2.new(0, 16, 0, 72)
+    btnRow.BackgroundTransparency = 1
+    btnRow.ZIndex = 5
+    btnRow.Parent = gFrame
+
+    local listLayout = Instance.new("UIListLayout", btnRow)
+    listLayout.Padding = UDim.new(0, 6)
+    listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+    local langs = {
+        { code = "th", label = "ภาษาไทย (Thai)", col = Color3.fromRGB(51, 95, 255) },
+        { code = "en", label = "English", col = Color3.fromRGB(45, 130, 220) },
+        { code = "vi", label = "Tiếng Việt (Vietnamese)", col = Color3.fromRGB(45, 155, 115) }
+    }
+
+    local busySelecting = false
+    local function selectLanguage(langCode)
+        if busySelecting then return end
+        busySelecting = true
+        currentLang = langCode
+        saveAutoResumeState(currentLang, nil, nil)
+        if langCode ~= "th" and langCode ~= "en" and langCode ~= "vi" then
+            promptLbl.Text = "Loading language (" .. tostring(langCode) .. ")..."
+            task.spawn(function()
+                prepareLanguageCache(langCode)
+                if gGui and gGui.Parent then gGui:Destroy() end
+                ShowWelcomeUI()
+            end)
+        else
+            if gGui and gGui.Parent then gGui:Destroy() end
+            ShowWelcomeUI()
+        end
+    end
+
+    for _, item in ipairs(langs) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 32)
+        b.BackgroundColor3 = item.col
+        b.BackgroundTransparency = 0.12
+        b.Text = item.label
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 13
+        b.AutoButtonColor = false
+        b.ZIndex = 6
+        b.Parent = btnRow
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+        b.MouseButton1Click:Connect(function()
+            selectLanguage(item.code)
+        end)
+    end
+
+    -- ช่องค้นหาภาษาทั่วโลก (รองรับชื่อประเทศ / ชื่อภาษาของประเทศนั้นๆ)
+    local searchRow = Instance.new("Frame")
+    searchRow.Size = UDim2.new(1, -32, 0, 32)
+    searchRow.Position = UDim2.new(0, 16, 0, 188)
+    searchRow.BackgroundTransparency = 1
+    searchRow.ZIndex = 5
+    searchRow.Parent = gFrame
+
+    local searchBox = Instance.new("TextBox")
+    searchBox.Size = UDim2.new(1, -84, 1, 0)
+    searchBox.Position = UDim2.fromOffset(0, 0)
+    searchBox.BackgroundColor3 = Color3.fromRGB(26, 28, 40)
+    searchBox.BackgroundTransparency = 0.1
+    searchBox.PlaceholderText = "Search country / language (e.g. Japan, 한국, 中文)..."
+    searchBox.PlaceholderColor3 = Color3.fromRGB(155, 165, 185)
+    searchBox.Text = ""
+    searchBox.TextColor3 = Color3.fromRGB(245, 248, 255)
+    searchBox.Font = Enum.Font.Gotham
+    searchBox.TextSize = 12
+    searchBox.ClearTextOnFocus = false
+    searchBox.ZIndex = 6
+    searchBox.Parent = searchRow
+    Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 9)
+
+    local searchBtn = Instance.new("TextButton")
+    searchBtn.Size = UDim2.new(0, 78, 1, 0)
+    searchBtn.Position = UDim2.new(1, -78, 0, 0)
+    searchBtn.BackgroundColor3 = Color3.fromRGB(75, 110, 235)
+    searchBtn.BackgroundTransparency = 0.1
+    searchBtn.Text = "Search"
+    searchBtn.TextColor3 = Color3.new(1, 1, 1)
+    searchBtn.Font = Enum.Font.GothamBold
+    searchBtn.TextSize = 12
+    searchBtn.ZIndex = 6
+    searchBtn.Parent = searchRow
+    Instance.new("UICorner", searchBtn).CornerRadius = UDim.new(0, 9)
+
+    local resultsScroll = Instance.new("ScrollingFrame")
+    resultsScroll.Size = UDim2.new(1, -32, 1, -236)
+    resultsScroll.Position = UDim2.new(0, 16, 0, 226)
+    resultsScroll.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
+    resultsScroll.BackgroundTransparency = 0.35
+    resultsScroll.BorderSizePixel = 0
+    resultsScroll.ScrollBarThickness = 4
+    resultsScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    resultsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    resultsScroll.ZIndex = 5
+    resultsScroll.Parent = gFrame
+    Instance.new("UICorner", resultsScroll).CornerRadius = UDim.new(0, 10)
+
+    local resLayout = Instance.new("UIListLayout", resultsScroll)
+    resLayout.Padding = UDim.new(0, 5)
+    resLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+    local resPad = Instance.new("UIPadding", resultsScroll)
+    resPad.PaddingTop = UDim.new(0, 6)
+    resPad.PaddingBottom = UDim.new(0, 6)
+    resPad.PaddingLeft = UDim.new(0, 6)
+    resPad.PaddingRight = UDim.new(0, 6)
+
+    local function renderSearchResults(queryText)
+        for _, child in ipairs(resultsScroll:GetChildren()) do
+            if child:IsA("TextButton") or child:IsA("TextLabel") then
+                child:Destroy()
+            end
+        end
+        local q = tostring(queryText or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local count = 0
+        for _, item in ipairs(WORLD_LANGS) do
+            if q == "" or item.name:lower():find(q, 1, true) or item.code:lower():find(q, 1, true) then
+                count = count + 1
+                local wb = Instance.new("TextButton")
+                wb.Size = UDim2.new(1, -4, 0, 28)
+                wb.BackgroundColor3 = Color3.fromRGB(36, 42, 62)
+                wb.BackgroundTransparency = 0.15
+                wb.Text = item.name .. "  [" .. item.code .. "]"
+                wb.TextColor3 = Color3.fromRGB(235, 240, 255)
+                wb.Font = Enum.Font.GothamSemibold
+                wb.TextSize = 12
+                wb.AutoButtonColor = false
+                wb.ZIndex = 6
+                wb.Parent = resultsScroll
+                Instance.new("UICorner", wb).CornerRadius = UDim.new(0, 8)
+                wb.MouseButton1Click:Connect(function()
+                    selectLanguage(item.code)
+                end)
+            end
+        end
+        if count == 0 then
+            local emptyLbl = Instance.new("TextLabel")
+            emptyLbl.Size = UDim2.new(1, 0, 0, 28)
+            emptyLbl.BackgroundTransparency = 1
+            emptyLbl.Text = "No matching country/language"
+            emptyLbl.TextColor3 = Color3.fromRGB(160, 170, 190)
+            emptyLbl.Font = Enum.Font.Gotham
+            emptyLbl.TextSize = 12
+            emptyLbl.ZIndex = 6
+            emptyLbl.Parent = resultsScroll
+        end
+    end
+
+    renderSearchResults("")
+    searchBtn.MouseButton1Click:Connect(function()
+        renderSearchResults(searchBox.Text)
+    end)
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        renderSearchResults(searchBox.Text)
+    end)
+end
+
+local savedResume = loadAutoResumeState()
+if type(savedResume.lang) == "string" and savedResume.lang ~= "" then
+    currentLang = savedResume.lang
+    if currentLang ~= "th" and currentLang ~= "en" and currentLang ~= "vi" then
+        prepareLanguageCache(currentLang)
+    end
+end
+local curPlaceKey = tostring(game.PlaceId)
+local curMapAutoFarmOn = (type(savedResume.autoResumeMaps) == "table" and savedResume.autoResumeMaps[curPlaceKey] == true)
+    or (savedResume.autoResumeActive == true and savedResume.autoResumeMapId == game.PlaceId)
+local okStart, errStart = xpcall(function()
+    if curMapAutoFarmOn and game.PlaceId == 84305192589317 then
+        print("[YamiHub] Auto-Resuming Map:", 84305192589317)
+        LaunchYamiHub(84305192589317, true)
+    else
+        print("[YamiHub] Showing Language UI...")
+        ShowLanguageUI()
+    end
+end, function(e)
+    return tostring(e) .. "\n" .. tostring(debug.traceback and debug.traceback() or "")
+end)
+if not okStart then
+    yamiReportError(errStart)
+end
